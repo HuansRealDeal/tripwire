@@ -1,0 +1,1767 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#000000">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-180.png">
+<title>Tripwire</title>
+<style>
+  /* ---------- Hào khí Việt Nam -------------------------------------------
+     Lacquer black, Đông Sơn bronze, sơn mài crimson. No web font: a webfont
+     is a network request, and this has to open in a gym basement.
+     The two on-screen states differ in BRIGHTNESS, not only hue --
+     bronze #E8C45A (rel. lum ~0.55) against crimson #B3261E (~0.10) is about
+     4:1, better than the old neon green / salmon pair (~3.3:1) for the
+     red-green colour blindness that runs in most gyms.                    */
+  :root {
+    --ink:        #131110;
+    --panel:      #17140F;
+    --card:       #1C1813;
+    --btn:        #24201A;
+    --line:       #322B22;
+    --text:       #F0E8D8;
+    --text-dim:   #B3A489;
+    --text-dim2:  #7A6E5C;
+    --gold:       #E8C45A;
+    --gold-hi:    #FFE9A8;
+    --gold-deep:  #B8912E;
+    --alert:      #B3261E;
+    --crimson:    #A3241C;
+    --amber:      #C8892B;
+    --alert-soft: #D98A7C;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  html, body { height: 100%; }
+  body {
+    background: var(--ink); color: var(--text); overflow: hidden;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+    height: 100vh; height: 100dvh; display: flex; flex-direction: column;
+    -webkit-user-select: none; user-select: none;
+  }
+
+  #stage { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; background: var(--ink); }
+  #video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }
+  #overlay { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+
+  /* ---------- HUD ---------- */
+  #hud {
+    position: absolute; top: 0; left: 0; right: 0;
+    padding: calc(env(safe-area-inset-top, 0px) + 10px) 12px 0;
+    display: flex; justify-content: space-between; align-items: flex-start;
+    pointer-events: none; gap: 8px;
+  }
+  #countBox {
+    /* forged plate: dark bronze ground, gold rim, faint outward glow */
+    background: linear-gradient(180deg, #332B1A 0%, #1E1911 58%, #15120C 100%);
+    border: 2px solid var(--gold); border-radius: 3px;
+    padding: 3px 18px 5px; min-width: 96px; text-align: center;
+    /* condensed heavy stack -- all system faces, no webfont to fail offline */
+    font-family: "HelveticaNeue-CondensedBlack", "HelveticaNeue-CondensedBold",
+                 "Arial Narrow", -apple-system, sans-serif;
+    font-size: 60px; font-weight: 900; line-height: 1.0; color: var(--gold);
+    letter-spacing: -1px;
+    font-variant-numeric: tabular-nums;
+    text-shadow: 0 1px 0 rgba(0,0,0,.65), 0 -1px 0 rgba(255,233,168,.16);
+    box-shadow: inset 0 0 0 1px rgba(232,196,90,.28), 0 0 18px rgba(232,196,90,.18);
+    transition: transform .07s ease-out;
+  }
+  #countBox.bump { transform: scale(1.13); }
+  #countBox.spark { animation: spark .45s ease-out; }
+  @keyframes spark {
+    0%   { box-shadow: inset 0 0 26px rgba(255,233,168,.65), 0 0 0 0 rgba(255,233,168,.8); }
+    100% { box-shadow: inset 0 0 0 rgba(255,233,168,0), 0 0 0 20px rgba(255,233,168,0); }
+  }
+
+  /* Trống đồng watermark: only while there is no camera. It is a splash
+     motif, not something to aim through. */
+  #drum {
+    /* Deliberately over-sized and cropped: at 184% of the stage width the
+       drum reads as a detail of itself sweeping across the view, rather than
+       a whole circle shrinking to fit. The stage clips it, so it never breaks
+       the layout -- what you see is the left portion of a much larger drum. */
+    position: absolute; top: 2%; left: 4%;
+    width: 184%; height: auto; aspect-ratio: 1 / 1;
+    object-fit: contain;                 /* keep it a circle, never stretch */
+    opacity: .42; pointer-events: none;
+    /* Promote to its own compositor layer. Without this, a <video> sibling gets
+       promoted ahead of the SVG and paints over it -- which is exactly what
+       headless Chrome did, hiding the drum in screenshots while real browsers
+       showed it fine. Keeps verification honest. */
+    will-change: opacity;
+    transition: opacity .6s ease-out;
+  }
+  #stage.live #drum { opacity: 0; }
+
+  /* Chim hạc flanking the fold chevron on the deck header. Positioned, so they
+     paint above the (static) fold button despite coming first in the DOM, and
+     pointer-events:none lets the tap fall through to the button underneath. */
+  #deckTop { position: relative; background: var(--card); border-radius: 3px; }
+  #birds { position: absolute; inset: 0; pointer-events: none; }
+  .chim {
+    position: absolute; top: 50%; width: 30%; height: auto; display: block;
+    transform: translateY(-50%);
+    filter: drop-shadow(0 1px 0 rgba(0,0,0,.55));
+  }
+  .chim.l { left: 0; }
+  .chim.r { right: 0; transform: translateY(-50%) scaleX(-1); }
+  #countBox.bump { transform: scale(1.13); }
+  #rightHud { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+  #status {
+    background: rgba(0,0,0,.62); border-radius: 3px; padding: 6px 11px;
+    font-size: 12px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase;
+    color: var(--text-dim); white-space: nowrap;
+  }
+  #status.live  { color: var(--gold); }
+  #status.warn  { color: var(--amber); }
+  #status.dead  { color: var(--alert); }
+  #status { pointer-events: auto; cursor: pointer; }
+
+  /* magnified patch inset -- a bronze viewfinder, not a plain box */
+  #insetWrap {
+    --bracket: var(--gold);
+    position: relative; width: 84px; height: 84px;
+    border-radius: 3px; overflow: hidden;
+    border: 1px solid rgba(232,196,90,.16);
+    background: #000;
+    box-shadow: 0 3px 14px rgba(0,0,0,.6);
+    pointer-events: auto; cursor: pointer;
+  }
+  /* corner brackets, drawn ABOVE the live canvas so they stay visible */
+  #insetWrap::after {
+    content: ''; position: absolute; inset: 0; pointer-events: none;
+    background:
+      linear-gradient(var(--bracket), var(--bracket)) left  top    / 16px 2px no-repeat,
+      linear-gradient(var(--bracket), var(--bracket)) left  top    / 2px 16px no-repeat,
+      linear-gradient(var(--bracket), var(--bracket)) right top    / 16px 2px no-repeat,
+      linear-gradient(var(--bracket), var(--bracket)) right top    / 2px 16px no-repeat,
+      linear-gradient(var(--bracket), var(--bracket)) left  bottom / 16px 2px no-repeat,
+      linear-gradient(var(--bracket), var(--bracket)) left  bottom / 2px 16px no-repeat,
+      linear-gradient(var(--bracket), var(--bracket)) right bottom / 16px 2px no-repeat,
+      linear-gradient(var(--bracket), var(--bracket)) right bottom / 2px 16px no-repeat;
+  }
+  #insetWrap.hot { --bracket: var(--alert); border-color: rgba(179,38,30,.4); }
+  #inset { width: 100%; height: 100%; display: block; image-rendering: pixelated; }
+  #insetTag {
+    position: absolute; bottom: 0; left: 0; right: 0;
+    font-size: 8px; font-weight: 800; letter-spacing: .04em;
+    text-align: center; background: rgba(0,0,0,.7); color: var(--text-dim2); padding: 1px 0;
+  }
+
+  /* live difference meter */
+  #meterWrap { position: absolute; left: 0; right: 0; bottom: 0; padding: 0 12px 8px; pointer-events: none; }
+  #meterTrack {
+    position: relative; height: 8px; border-radius: 5px;
+    background: rgba(255,255,255,.14); overflow: hidden;
+  }
+  #meterFill {
+    position: absolute; top: 0; bottom: 0; left: 0; width: 0%;
+    background: var(--gold); border-radius: 5px; transition: width .04s linear;
+  }
+  #meterFill.hot { background: var(--alert); }
+  #meterMark {
+    position: absolute; top: -3px; bottom: -3px; width: 2px;
+    background: #fff; opacity: .85; left: 0;
+  }
+  #meterText {
+    margin-top: 4px; font-size: 10px; font-weight: 700; color: var(--text-dim2);
+    font-variant-numeric: tabular-nums; letter-spacing: .03em;
+    /* the over-scaled drum runs right under this line, so give the glyphs
+       their own darkness instead of putting a scrim over the artwork */
+    text-shadow: 0 1px 3px rgba(0,0,0,.95), 0 0 8px rgba(0,0,0,.9);
+  }
+
+  /* countdown */
+  #countdown {
+    position: absolute; inset: 0; display: none;
+    align-items: center; justify-content: center; pointer-events: none;
+    background: rgba(0,0,0,.45);
+  }
+  #countdown.on { display: flex; }
+  #cdNum {
+    font-size: 130px; font-weight: 900; color: #fff;
+    font-variant-numeric: tabular-nums; text-shadow: 0 4px 40px rgba(0,0,0,.9);
+  }
+  #cdHint { position: absolute; bottom: 26%; font-size: 15px; font-weight: 700; color: var(--text-dim); }
+
+  /* ---------- controls ---------- */
+  #controls {
+    flex: 0 0 auto; background: var(--panel); border-top: 1px solid rgba(163,36,28,.55);
+    padding: 10px 12px calc(env(safe-area-inset-bottom, 0px) + 12px);
+    display: flex; flex-direction: column; gap: 9px;
+  }
+  .row { display: flex; gap: 8px; align-items: center; }
+  button {
+    border: none; border-radius: 4px; font-size: 15px; font-weight: 800;
+    padding: 13px 8px; cursor: pointer; font-family: inherit;
+  }
+  button:active { opacity: .72; }
+  button:disabled { opacity: .32; }
+  #btnArm {
+    flex: 1 1 auto; min-width: 84px;
+    border: 1px solid transparent;
+    transition: background .15s, box-shadow .15s, color .15s;
+  }
+  /* START is forged brass; STOP is lacquer crimson. Crimson is reserved for
+     "live" and "object present", so the primary action must not wear it --
+     otherwise the same button looks identical before and after you press it. */
+  #btnArm[data-s="go"] {
+    background: linear-gradient(180deg, #F8E29C 0%, #DFB85A 52%, #B8912E 100%);
+    color: #17140F; border-color: #FFE9A8;
+    box-shadow: 0 0 18px rgba(232,196,90,.3), inset 0 1px 0 rgba(255,255,255,.45);
+    text-shadow: 0 1px 0 rgba(255,255,255,.28);
+  }
+  #btnArm[data-s="stop"] {
+    background: linear-gradient(180deg, #E0463A 0%, #B3261E 60%, #7F1414 100%);
+    color: #fff; border-color: #FFE9A8;
+    animation: live 1.6s ease-in-out infinite;
+  }
+  @keyframes live {
+    0%, 100% { box-shadow: 0 0 14px rgba(179,38,30,.45), inset 0 1px 0 rgba(255,255,255,.2); }
+    50%      { box-shadow: 0 0 28px rgba(224,70,58,.9),  inset 0 1px 0 rgba(255,255,255,.3); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    #btnArm[data-s="stop"] { animation: none; box-shadow: 0 0 20px rgba(179,38,30,.6); }
+  }
+  #btnArm[data-s="retry"] {
+    background: linear-gradient(180deg, #C5392C 0%, #8E1B1B 100%);
+    color: #FFF3EC; border-color: #E0705F;
+  }
+  #btnArm[data-s="wait"] {
+    background: var(--btn); color: var(--text-dim2); border-color: var(--line);
+  }
+  #btnMinus { flex: 0 0 46px; background: var(--btn); color: #fff; font-size: 19px; }
+  #btnReset { flex: 0 0 64px; background: var(--btn); color: var(--alert-soft); font-size: 12px; letter-spacing: .03em; border: 1px solid var(--line); }
+  #btnFlip  { flex: 0 0 38px; background: var(--btn); color: var(--text-dim); font-size: 16px; }
+  #btnTorch { flex: 0 0 38px; background: var(--btn); color: var(--gold-deep); font-size: 16px; }
+  #btnVoice { flex: 0 0 38px; background: var(--btn); color: var(--text-dim2); font-size: 16px; display: flex; align-items: center; justify-content: center; }
+  #countBox { pointer-events: auto; cursor: pointer; }
+
+  .rowlabel { font-size: 10px; font-weight: 800; letter-spacing: .07em; color: var(--text-dim2); text-transform: uppercase; min-width: 66px; }
+  input[type=range] { flex: 1; -webkit-appearance: none; background: transparent; height: 26px; }
+  input[type=range]::-webkit-slider-runnable-track { height: 5px; background: var(--line); border-radius: 3px; }
+  input[type=range]::-webkit-slider-thumb {
+    -webkit-appearance: none; width: 24px; height: 24px; margin-top: -10px;
+    border-radius: 50%; background: var(--gold);
+  }
+  #thrVal { font-size: 12px; font-weight: 800; color: var(--text-dim); min-width: 30px; text-align: right; font-variant-numeric: tabular-nums; }
+
+  .seg { display: flex; flex: 1; background: var(--btn); border-radius: 3px; overflow: hidden; }
+  .seg button { flex: 1; background: transparent; color: var(--text-dim); font-size: 12px; padding: 9px 4px; border-radius: 0; font-weight: 800; }
+  .seg button.on {
+    background: rgba(232,196,90,.12);
+    color: var(--gold-hi);
+    box-shadow: inset 0 -2px 0 0 var(--gold);
+  }
+
+  #toast {
+    position: absolute; left: 50%; bottom: 56px; transform: translateX(-50%);
+    background: rgba(0,0,0,.86); border: 1px solid var(--line); border-radius: 4px;
+    padding: 11px 16px; font-size: 13px; font-weight: 700; text-align: center;
+    max-width: 84%; line-height: 1.4; display: none; pointer-events: none; color: var(--text);
+  }
+  #toast.on { display: block; }
+
+  /* ---------- guide mode ---------- */
+  #btnGuide {
+    width: 100%; padding: 11px; border: 1px solid var(--btn); border-radius: 3px;
+    background: var(--btn); color: var(--text-dim2);
+    font-size: 11px; font-weight: 800; letter-spacing: .08em;
+  }
+  #btnGuide.on { background: var(--crimson); border-color: var(--crimson); color: #fff; }
+
+  /* fold handle: collapses every row except the START row.
+     Sized for a 44-ish px touch target and a ~7:1 contrast ratio, because the
+     original 14px glyph on var(--text-dim2) was barely visible even to the developer. */
+  #btnFold {
+    /* full width so the chevron lands dead centre between the two hạc.
+       The glyph itself is struck metal: a vertical gradient clipped to the
+       text, so it goes pale gold -> bronze top to bottom like the brass plate. */
+    display: block; width: 100%; height: 38px;
+    padding: 0; border: 0; border-radius: 3px;
+    background: none;
+    background-image: linear-gradient(180deg,
+      #FFF3C9 0%, #E8C45A 42%, #C79A33 64%, #7E6119 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+    color: transparent;
+    font-size: 26px; font-weight: 700; line-height: 1;
+  }
+  #moreRows { display: flex; flex-direction: column; gap: 9px; }
+  #controls.collapsed #moreRows { display: none; }
+  /* collapsed: brighter metal, so the one live control still reads as active */
+  #controls.collapsed #btnFold {
+    background-image: linear-gradient(180deg,
+      #FFFDF0 0%, #FFE9A8 45%, #E8C45A 100%);
+  }
+
+  #guideOverlay {
+    position: fixed; inset: 0; z-index: 60;
+    background: rgba(0,0,0,.74);
+    display: none; align-items: center; justify-content: center;
+    padding: 22px;
+  }
+  #guideOverlay.on { display: flex; }
+  #guideCard {
+    position: relative; width: 100%; max-width: 400px; max-height: 76vh;
+    overflow-y: auto; -webkit-overflow-scrolling: touch;
+    background: var(--card); border: 1px solid var(--line); border-radius: 3px;
+    padding: 22px 20px 20px; box-shadow: 0 18px 60px rgba(0,0,0,.7);
+  }
+  #guideTitle {
+    font-size: 17px; font-weight: 900; color: var(--gold);
+    margin-bottom: 10px; padding-right: 36px;
+  }
+  #guideBody { font-size: 14px; line-height: 1.6; color: var(--text); }
+  #guideBody b { color: #fff; }
+
+  /* footer inside the guide card: shows the repo, copies it on tap.
+     Deliberately does NOT open a browser -- nothing worse than a link
+     hijacking you out of the app mid-setup. */
+  #repoLine {
+    display: block; width: 100%; margin-top: 18px; padding: 12px 0 0;
+    border: 0; border-top: 1px solid rgba(232,196,90,.18);
+    background: none; font: inherit; text-align: left; cursor: pointer;
+  }
+  #repoLine .rl-top {
+    display: block; font-size: 10px; font-weight: 800; letter-spacing: .08em;
+    text-transform: uppercase; color: var(--gold-deep); margin-bottom: 3px;
+  }
+  #repoLine .rl-url {
+    display: block; font-size: 12px; color: var(--gold); word-break: break-all;
+  }
+  #repoLine.copied .rl-top { color: var(--gold-hi); }
+  #repoLine.copied .rl-url { color: var(--gold-hi); }
+  #guideClose {
+    position: absolute; top: 10px; right: 10px; width: 32px; height: 32px;
+    padding: 0; border: 0; border-radius: 50%;
+    background: var(--btn); color: #fff; font-size: 20px; line-height: 1;
+  }
+</style>
+</head>
+<body>
+
+<div id="stage" data-guide="stage">
+  <video id="video" playsinline autoplay muted disablepictureinpicture></video>
+
+  <img id="drum" src="drum.svg" alt="" aria-hidden="true">
+
+  <!-- Chim hạc, extracted from the supplied vector sheet (37 paths,
+       gold via var(--gold)). Defined once, referenced twice. -->
+  <svg id="hacDefs" width="0" height="0" aria-hidden="true"><defs>
+      <linearGradient id="metal" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0"    stop-color="#FFEFC0"/>
+        <stop offset="0.42" stop-color="#E8C45A"/>
+        <stop offset="0.58" stop-color="#C79A33"/>
+        <stop offset="1"    stop-color="#8A6A1E"/>
+      </linearGradient>
+      <g id="hacShape" fill="url(#metal)">
+      <path transform="matrix(1,0,0,-1,1502.8345,582.1228)" d="M0 0C.284-1.553 .574-3.105 .87-4.656 1.21-6.432 1.379-8.439 2.016-10.141 2.624-11.769 4.475-10.97 5.715-10.672 11.63-9.249 17.511-7.68 23.397-6.142 32.338-3.806 41.273-1.446 50.207 .92 58.6 3.142 66.992 5.373 75.382 7.607 79.627 8.738 83.968 9.699 88.16 11.015 88.223 11.035 88.287 11.049 88.35 11.066 89.952 11.494 89.229 13.689 87.686 13.477 84.817 13.082 81.949 12.688 79.081 12.293 72.149 11.34 65.218 10.387 58.287 9.434 49.941 8.286 41.594 7.138 33.248 5.99 26.029 4.997 18.811 4.005 11.592 3.012 9.2 2.683 6.808 2.354 4.416 2.025 3.313 1.873 2.11 1.835 1.03 1.559 .98 1.547 .924 1.545 .873 1.538-.714 1.319-.038-1.09 1.538-.873 4.406-.479 7.274-.084 10.143 .31 17.074 1.264 24.005 2.217 30.936 3.17 39.282 4.318 47.629 5.466 55.976 6.614 63.194 7.606 70.412 8.599 77.631 9.592 80.023 9.921 82.415 10.25 84.807 10.579 85.884 10.727 87.15 10.724 88.194 11.044 88.242 11.059 88.3 11.059 88.35 11.066 88.129 11.87 87.907 12.673 87.686 13.477 84.308 12.574 80.931 11.674 77.553 10.773 69.691 8.678 61.829 6.588 53.964 4.502 45.06 2.141 36.154-.214 27.243-2.551 20.611-4.29 13.98-6.037 7.328-7.7 6.426-7.925 5.524-8.15 4.619-8.364 4.173-8.469 3.584-8.499 3.166-8.686 2.942-8.786 3.338-8.673 3.325-8.667 3.495-8.754 4.39-9.4 4.395-9.373 4.501-8.842 4.022-7.746 3.913-7.214 3.47-5.04 3.062-2.858 2.658-.676 2.575-.229 2.492 .218 2.411 .665 2.122 2.245-.288 1.576 0 0"/>
+      <path transform="matrix(1,0,0,-1,1473.151,619.98867)" d="M0 0C-3.793-16.901-15.783-29.998-30.068-39.107-42.324-46.922-56.221-52.357-70.375-55.577-75.156-56.664-79.461-57.288-84.31-57.548-91.551-57.937-98.817-57.877-106.064-57.727-123.369-57.368-140.662-56.343-157.927-55.144-164.7-54.673-171.471-54.166-178.239-53.622-181.678-53.346-185.152-52.873-188.602-52.756-188.762-52.751-188.924-52.728-189.085-52.713-188.725-53.34-188.365-53.967-188.005-54.594-185.592-49.854-183.178-45.114-180.765-40.373-181.235-40.565-181.706-40.756-182.176-40.948-157.332-47.059-131.914-51.529-106.314-52.577-84.728-53.461-62.396-52.014-41.892-44.728-31.919-41.184-22.497-36.183-14.341-29.404-13.102-28.375-14.879-26.614-16.109-27.636-30.987-40.004-50.089-45.963-68.992-48.578-92.072-51.771-115.752-50.32-138.73-46.997-153.124-44.915-167.391-42.01-181.512-38.537-182.024-38.411-182.67-38.614-182.923-39.111-185.337-43.852-187.75-48.592-190.164-53.333-190.617-54.223-190.047-55.127-189.085-55.213-180.37-55.992-171.644-56.66-162.917-57.29-145.649-58.537-128.357-59.603-111.049-60.102-103.283-60.326-95.502-60.455-87.735-60.196-82.699-60.027-77.732-59.621-72.785-58.642-58.92-55.9-45.248-50.84-32.994-43.8-18.344-35.383-5.193-23.239 .59-6.998 1.328-4.926 1.929-2.81 2.411-.665 2.762 .903 .353 1.572 0 0"/>
+      <path transform="matrix(1,0,0,-1,1497.4207,588.3685)" d="M0 0C-3.251 3.984-8.555 5.315-13.402 3.77-17.707 2.398-21.774-1.122-22.544-5.754-23.387-10.826-19.992-16.255-15.188-17.98-10.581-19.635-5.313-17.62-1.874-14.438 .028-12.678 1.589-10.327 2.064-7.747 2.589-4.901 1.769-2.249 0 0-.421 .535-1.326 .432-1.768 0-2.297-.518-2.183-1.24-1.768-1.768 3.591-8.581-6.19-17.176-13.136-15.943-17.063-15.246-20.301-11.19-20.194-7.208-20.095-3.489-17.044-.388-13.72 1.004-9.439 2.798-4.735 1.869-1.768-1.768-.75-3.015 1.009-1.237 0 0"/>
+      <path transform="matrix(1,0,0,-1,1460.4473,596.1284)" d="M0 0C-3.619 3.504-8.822 4.028-13.34 2.05-17.293 .319-20.776-3.542-20.669-8.067-20.551-13.041-16.028-17.616-11.257-18.517-6.706-19.376-2.165-17.219 .591-13.607 2.032-11.717 2.961-9.398 2.995-7.004 3.033-4.334 1.866-1.87 0 0-1.138 1.141-2.906-.627-1.768-1.768 .892-4.434 1.092-8.031-.745-11.136-2.525-14.145-5.898-16.3-9.403-16.221-13.253-16.135-17.241-12.941-18.052-9.107-18.763-5.75-16.399-2.524-13.455-.805-9.723 1.374-4.977 1.339-1.768-1.768-.611-2.887 1.158-1.122 0 0"/>
+      <path transform="matrix(1,0,0,-1,1451.0275,605.7755)" d="M0 0C2.413 0 2.417 3.75 0 3.75-2.413 3.75-2.417 0 0 0"/>
+      <path transform="matrix(1,0,0,-1,1487.1929,596.1145)" d="M0 0C2.413 0 2.417 3.75 0 3.75-2.413 3.75-2.417 0 0 0"/>
+      <path transform="matrix(1,0,0,-1,1377.9227,601.5314)" d="M0 0C.22-6.943 .439-13.886 .659-20.828 1.011-31.952 1.363-43.076 1.715-54.2 1.796-56.747 1.876-59.293 1.957-61.839 2.263-61.437 2.569-61.035 2.875-60.634 1.047-61.079-.441-61.178-2.51-61.24-5.139-61.318-7.773-61.209-10.397-61.029-17.469-60.547-24.504-59.549-31.498-58.424-40.607-56.959-49.671-55.221-58.708-53.367-69.118-51.232-79.494-48.93-89.848-46.535-100.864-43.987-111.856-41.331-122.829-38.604-133.918-35.848-144.988-33.018-156.044-30.132-166.511-27.399-176.966-24.617-187.408-21.791-196.573-19.311-205.728-16.798-214.874-14.251-222.183-12.216-229.486-10.16-236.781-8.075-241.529-6.718-246.275-5.352-251.011-3.95-251.723-3.74-252.435-3.528-253.147-3.314-253.722-3.141-254.231-3.443-254.558-3.888-259.355-10.395-263.605-17.313-267.786-24.225-272.579-32.146-277.208-40.166-281.74-48.237-283.804-51.913-285.846-55.6-287.856-59.305-288.201-59.941-287.943-61.014-287.109-61.142-272.759-63.339-258.371-65.292-243.975-67.161-225.41-69.57-206.822-71.806-188.219-73.902-167.641-76.22-147.043-78.365-126.426-80.297-106.064-82.205-85.682-83.911-65.276-85.27-47.355-86.464-29.408-87.42-11.449-87.745-9.515-87.78-7.581-87.807-5.647-87.825-4.038-87.84-4.037-85.34-5.647-85.325-23.149-85.161-40.642-84.319-58.108-83.232-78.191-81.982-98.25-80.367-118.289-78.548-139.005-76.667-159.701-74.56-180.377-72.277-199.308-70.186-218.224-67.949-237.118-65.542-252.109-63.633-267.089-61.629-282.036-59.398-283.506-59.178-284.975-58.956-286.445-58.731-286.196-59.343-285.947-59.955-285.698-60.567-277.44-45.351-268.862-30.246-259.529-15.661-257.248-12.095-254.912-8.558-252.4-5.15-252.87-5.341-253.341-5.533-253.811-5.724-249.747-6.947-245.669-8.123-241.59-9.297-234.84-11.24-228.081-13.153-221.317-15.048-212.516-17.514-203.705-19.948-194.886-22.351-184.628-25.147-174.358-27.902-164.075-30.611-153.102-33.501-142.116-36.339-131.112-39.109-119.972-41.913-108.815-44.649-97.634-47.283-87.078-49.77-76.502-52.17-65.893-54.418-56.514-56.405-47.11-58.282-37.662-59.916-30.024-61.236-22.348-62.427-14.63-63.176-9.534-63.671-4.275-64.117 .832-63.506 1.742-63.398 2.649-63.261 3.539-63.044 4.056-62.918 4.474-62.373 4.457-61.839 4.237-54.896 4.017-47.953 3.798-41.01 3.446-29.886 3.094-18.763 2.742-7.639 2.661-5.092 2.581-2.546 2.5 0 2.449 1.605-.051 1.612 0 0"/>
+      <path transform="matrix(1,0,0,-1,1410.0922,596.12149)" d="M0 0C-6.501-.42-13.002-.841-19.503-1.261-20.168-1.304-20.766-1.799-20.753-2.511-20.583-11.568-20.413-20.625-20.243-29.682-20.027-41.167-19.811-52.653-19.595-64.138-19.579-65.034-19.788-66.368-18.92-66.922-18.228-67.363-17.206-67.319-16.418-67.333-12.754-67.399-9.045-66.878-5.436-66.308 6.62-64.406 18.673-60.665 29.261-54.521 41.471-47.436 51.444-36.509 54.252-22.342 54.628-20.443 54.878-18.518 55.027-16.589 55.151-14.984 52.651-14.992 52.527-16.589 51.911-24.547 49.097-32.134 44.266-38.499 39.827-44.349 33.932-48.973 27.588-52.6 16.502-58.937 3.626-62.731-8.942-64.303-11.059-64.568-13.191-64.778-15.325-64.828-15.979-64.843-16.629-64.831-17.281-64.797-17.403-64.791-17.525-64.775-17.646-64.761-16.959-64.841-17.6-64.755-17.604-64.759-17.618-64.772-17.801-64.718-17.82-64.703-17.62-64.868-17.658-64.733-17.43-64.938-17.308-65.233-17.186-65.527-17.064-65.822L-17.467-44.373C-17.68-33.028-17.893-21.683-18.106-10.339-18.155-7.73-18.204-5.121-18.253-2.511-18.67-2.928-19.086-3.345-19.503-3.761-13.002-3.341-6.501-2.92 0-2.5 1.598-2.397 1.609 .104 0 0"/>
+      <path transform="matrix(1,0,0,-1,1331.6069,658.0547)" d="M0 0C.568 15.03 1.136 30.059 1.704 45.089L2.091 55.333C2.133 56.447 2.334 57.656 2.064 58.738 1.468 61.134 .081 63.56-.856 65.836-2.634 70.158-4.412 74.48-6.191 78.803-9.117 85.916-12.044 93.03-14.971 100.143-15.372 99.615-15.774 99.088-16.176 98.561 3.512 98.103 23.199 97.646 42.887 97.188 45.68 97.123 48.474 97.058 51.267 96.993 50.907 97.199 50.548 97.406 50.188 97.612 54.5 90.026 58.813 82.439 63.125 74.853 64.125 73.094 65.125 71.335 66.125 69.576 66.489 68.935 66.887 67.756 67.531 67.317 68.146 66.898 69.077 67.04 69.788 67.033 71.466 67.015 73.143 66.997 74.821 66.98 85.453 66.867 96.085 66.754 106.717 66.642 108.425 66.624 110.134 66.605 111.843 66.587 112.532 66.58 113.444 66.422 114.087 66.741 114.876 67.131 115.368 68.239 115.783 68.959 116.801 70.728 117.699 72.571 118.602 74.401 123.028 83.374 127.155 92.503 131.236 101.637 130.876 101.431 130.516 101.225 130.156 101.018 141.132 100.982 152.107 100.946 163.082 100.91 162.68 101.438 162.279 101.965 161.877 102.493 159.899 95.901 157.922 89.31 155.944 82.719 155.642 81.711 156.594 81.057 157.482 81.181 165.312 82.278 173.144 83.37 180.975 84.46 200.295 87.15 219.616 89.827 238.939 92.491 263.167 95.832 287.397 99.152 311.633 102.435 334.564 105.541 357.499 108.622 380.447 111.602 395.267 113.526 410.091 115.521 424.957 117.062 425.93 117.163 426.902 117.26 427.875 117.35 427.765 118.169 427.654 118.987 427.543 119.806 400.054 110.81 371.743 104.47 343.481 98.45 314.837 92.347 286.057 86.829 257.562 80.044 235.993 74.909 213.424 69.568 193.695 59.115 183.878 53.914 175.189 46.62 167.029 39.153 157.218 30.176 148.093 20.489 138.718 11.067 120.211-7.532 99.728-26.297 73.463-32.509 70.023-33.322 66.54-33.9 63.026-34.272 62.325-34.346 61.814-34.786 61.776-35.522 61.17-47.219 61.05-59.651 57.61-70.956 55.504-77.877 51.226-83.306 46.553-88.693 45.119-90.347 43.673-91.992 42.243-93.651 41.396-94.633 41.738-94.536 40.274-94.762 37.345-95.216 34.285-95.172 31.33-95.226 22.117-95.395 12.895-95.205 3.684-94.988-2.461-94.844-8.606-94.671-14.749-94.446-14.389-95.073-14.029-95.7-13.67-96.327-9.452-87.732-4.471-79.332-1.414-70.222 1.741-60.822 1.837-51.002 .772-41.23 .622-39.857-1.212-39.498-1.684-40.898-3.455-46.148-5.819-51.298-8.662-56.05-11.977-61.592-16.281-67.513-23.373-66.686-36.717-65.13-50.034-63.309-63.344-61.486-82.057-58.923-100.763-56.259-119.398-53.173-126.613-51.979-133.831-50.745-140.984-49.217-143.702-48.637-148.871-48.163-149.444-44.731-150.271-39.778-136.104-43.87-133.837-44.259-100.303-50.02-66.587-54.693-32.825-58.891-31.232-59.089-31.247-56.587-32.825-56.391-65.662-52.307-98.453-47.762-131.076-42.207-134.898-41.557-138.713-40.867-142.533-40.209-144.82-39.815-147.378-39.344-149.557-40.451-152.541-41.967-152.537-45.516-150.532-47.87-148.318-50.469-144.802-50.954-141.649-51.628-138.068-52.393-134.468-53.072-130.865-53.723-95.866-60.043-60.472-64.714-25.168-68.973-22.782-69.26-20.437-69.681-18.091-68.891-14.012-67.517-10.969-63.915-8.571-60.512-4.552-54.806-1.503-48.171 .727-41.562-.091-41.451-.91-41.341-1.728-41.23-.686-50.795-.736-60.354-3.824-69.557-6.811-78.456-11.708-86.668-15.828-95.065-16.249-95.923-15.739-96.909-14.749-96.946 .356-97.499 15.501-97.974 30.616-97.738 33.824-97.688 37.075-97.669 40.262-97.264 43.431-96.862 44.55-94.789 46.617-92.417 51.439-86.885 56.352-81.393 59.044-74.46 60.786-69.974 61.642-65.192 62.284-60.441 63.399-52.183 63.845-43.838 64.276-35.522L63.026-36.772C89.569-33.966 111.278-18.608 130.196-.763 149.361 17.314 166.348 38.454 188.471 53.125 196.221 58.265 204.949 61.858 213.671 64.979 224.95 69.015 236.519 72.223 248.127 75.158 276.05 82.219 304.354 87.695 332.536 93.59 361.4 99.627 390.322 105.816 418.567 114.359 421.792 115.334 425.005 116.347 428.208 117.395 429.473 117.809 429.351 119.987 427.875 119.85 414.354 118.599 400.876 116.734 387.41 115.002 365.255 112.151 343.114 109.187 320.977 106.199 296.365 102.877 271.76 99.512 247.157 96.126 226.834 93.328 206.513 90.516 186.194 87.689 179.647 86.779 173.101 85.867 166.555 84.953 164.511 84.668 162.466 84.382 160.422 84.096 159.507 83.969 158.066 84.044 157.222 83.649 157.115 83.599 156.938 83.609 156.817 83.592L158.355 82.054C160.333 88.646 162.31 95.237 164.288 101.828 164.523 102.612 163.879 103.408 163.082 103.41 152.107 103.446 141.132 103.482 130.156 103.518 129.754 103.52 129.251 103.288 129.077 102.899 124.226 92.042 119.62 80.841 113.769 70.477 113.465 69.94 112.967 69.264 112.746 68.831 113.006 69.339 113.836 68.982 112.637 69.079 110.546 69.248 108.388 69.124 106.292 69.146 98.815 69.225 91.338 69.305 83.86 69.384 78.67 69.439 73.479 69.494 68.289 69.549 68.648 69.342 69.008 69.136 69.368 68.93L58.772 87.57C56.879 90.9 54.987 94.229 53.094 97.558 52.38 98.815 51.999 99.42 50.518 99.51 34.349 100.495 18.014 100.266 1.819 100.642-4.179 100.782-10.177 100.921-16.176 101.061-16.912 101.078-17.693 100.235-17.381 99.478-11.852 86.039-6.323 72.599-.793 59.16-.179 57.666-.293 58.4-.357 56.718-.468 53.776-.579 50.834-.69 47.892-1.047 38.447-1.404 29.001-1.761 19.556-2.007 13.037-2.254 6.519-2.5 0-2.561-1.609-.061-1.606 0 0"/>
+      <path transform="matrix(1,0,0,-1,1391.8447,630.59207)" d="M0 0C7.903 .751 15.805 1.502 23.708 2.252 36.215 3.441 48.721 4.629 61.228 5.817 64.125 6.092 67.022 6.368 69.919 6.643 71.506 6.794 71.522 9.295 69.919 9.143 62.016 8.392 54.113 7.641 46.21 6.89 33.704 5.702 21.197 4.514 8.691 3.326 5.794 3.05 2.897 2.775 0 2.5-1.588 2.349-1.603-.152 0 0"/>
+      <path transform="matrix(1,0,0,-1,1464.0985,582.3606)" d="M0 0C2.812 7.308 5.623 14.615 8.435 21.923 8.841 22.978 9.247 24.034 9.653 25.089 10.231 26.592 7.815 27.242 7.243 25.754 4.431 18.446 1.619 11.138-1.193 3.831-1.599 2.775-2.005 1.72-2.411 .665-2.989-.838-.573-1.489 0 0"/>
+      <path transform="matrix(1,0,0,-1,1475.5617,581.27908)" d="M0 0C2.812 7.307 5.623 14.615 8.435 21.923 8.841 22.978 9.247 24.033 9.653 25.089 10.231 26.592 7.815 27.242 7.243 25.754 4.431 18.446 1.619 11.138-1.192 3.831-1.599 2.775-2.005 1.72-2.411 .665-2.989-.838-.573-1.489 0 0"/>
+      <path transform="matrix(1,0,0,-1,1419.1521,615.65859)" d="M0 0C1.411 5.601 2.821 11.201 4.232 16.802 4.43 17.589 4.628 18.377 4.827 19.164 5.22 20.724 2.809 21.39 2.416 19.828 1.005 14.228-.405 8.627-1.816 3.026-2.014 2.239-2.212 1.452-2.411 .665-2.804-.896-.393-1.562 0 0"/>
+      <path transform="matrix(1,0,0,-1,1428.4346,615.65859)" d="M0 0C1.411 5.601 2.821 11.201 4.232 16.802L4.827 19.164C5.22 20.724 2.809 21.39 2.416 19.828 1.005 14.228-.405 8.627-1.816 3.026-2.014 2.239-2.212 1.452-2.411 .665-2.804-.896-.393-1.562 0 0"/>
+      <path transform="matrix(1,0,0,-1,1327.758,560.46047)" d="M0 0C3.92-7.581 7.84-15.163 11.76-22.744 12.323-23.833 12.886-24.921 13.449-26.009 14.188-27.439 16.346-26.176 15.608-24.748 11.688-17.166 7.767-9.585 3.847-2.004 3.284-.915 2.722 .173 2.159 1.262 1.42 2.691-.739 1.428 0 0"/>
+      <path transform="matrix(1,0,0,-1,1340.3239,560.46047)" d="M0 0C3.92-7.581 7.84-15.163 11.76-22.744 12.323-23.833 12.886-24.921 13.449-26.009 14.188-27.439 16.346-26.176 15.608-24.748 11.688-17.166 7.767-9.585 3.847-2.004 3.284-.915 2.721 .173 2.159 1.262 1.419 2.691-.739 1.428 0 0"/>
+      <path transform="matrix(1,0,0,-1,1353.6381,560.46047)" d="M0 0C3.92-7.581 7.84-15.163 11.76-22.744 12.323-23.833 12.886-24.921 13.449-26.009 14.188-27.439 16.346-26.176 15.608-24.748 11.688-17.166 7.767-9.585 3.847-2.004 3.284-.915 2.721 .173 2.159 1.262 1.419 2.691-.739 1.428 0 0"/>
+      <path transform="matrix(1,0,0,-1,1366.2136,560.46047)" d="M0 0C3.92-7.581 7.84-15.163 11.76-22.744 12.323-23.833 12.886-24.921 13.449-26.009 14.188-27.439 16.346-26.176 15.608-24.748 11.688-17.166 7.767-9.585 3.847-2.004 3.284-.915 2.722 .173 2.159 1.262 1.419 2.691-.739 1.428 0 0"/>
+      <path transform="matrix(1,0,0,-1,1332.5557,601.11648)" d="M0 0C11.022 .841 22.045 1.682 33.067 2.523 34.661 2.644 34.674 5.146 33.067 5.023 22.045 4.182 11.022 3.341 0 2.5-1.594 2.378-1.607-.123 0 0"/>
+      <path transform="matrix(1,0,0,-1,1332.5557,610.8125)" d="M0 0C11.022 .841 22.045 1.682 33.067 2.523 34.661 2.644 34.674 5.146 33.067 5.023 22.045 4.182 11.022 3.341 0 2.5-1.594 2.378-1.607-.123 0 0"/>
+      <path transform="matrix(1,0,0,-1,1332.5557,620.35696)" d="M0 0C11.022 .841 22.045 1.682 33.067 2.523 34.661 2.644 34.674 5.146 33.067 5.023 22.045 4.182 11.022 3.341 0 2.5-1.594 2.378-1.607-.123 0 0"/>
+      <path transform="matrix(1,0,0,-1,1331.594,630.75198)" d="M0 0C11.022 .841 22.045 1.682 33.067 2.523 34.661 2.644 34.674 5.145 33.067 5.023 22.045 4.182 11.022 3.341 0 2.5-1.594 2.378-1.607-.123 0 0"/>
+      <path transform="matrix(1,0,0,-1,1331.594,641.2118)" d="M0 0C11.022 .841 22.045 1.682 33.067 2.523 34.661 2.645 34.674 5.146 33.067 5.023 22.045 4.182 11.022 3.341 0 2.5-1.594 2.378-1.607-.123 0 0"/>
+      <path transform="matrix(1,0,0,-1,1331.594,651.02)" d="M0 0C11.022 .841 22.045 1.682 33.067 2.523 34.661 2.644 34.674 5.145 33.067 5.023 22.045 4.182 11.022 3.341 0 2.5-1.594 2.378-1.607-.123 0 0"/>
+      <path transform="matrix(1,0,0,-1,1142.4363,660.2632)" d="M0 0C6.065 9.82 12.13 19.641 18.195 29.461 19.048 30.843 19.901 32.224 20.754 33.605 21.602 34.977 19.44 36.234 18.595 34.867 12.53 25.046 6.465 15.226 .4 5.405-.453 4.024-1.306 2.643-2.159 1.262-3.006-.111-.845-1.368 0 0"/>
+      <path transform="matrix(1,0,0,-1,1157.4647,661.11428)" d="M0 0C5.639 9.131 11.278 18.261 16.917 27.392 17.728 28.704 18.538 30.017 19.349 31.329 20.197 32.702 18.035 33.959 17.19 32.591 11.551 23.461 5.912 14.33 .273 5.199-.537 3.887-1.348 2.574-2.159 1.262-3.006-.111-.845-1.368 0 0"/>
+      <path transform="matrix(1,0,0,-1,1171.3626,663.6748)" d="M0 0C5.443 8.813 10.885 17.625 16.328 26.438 17.102 27.692 17.877 28.946 18.651 30.2 19.499 31.573 17.338 32.83 16.493 31.462 11.05 22.649 5.608 13.837 .165 5.024-.61 3.77-1.384 2.516-2.159 1.262-3.006-.111-.845-1.368 0 0"/>
+      <path transform="matrix(1,0,0,-1,1185.2797,665.0304)" d="M0 0C5.156 8.349 10.312 16.697 15.468 25.046 16.2 26.23 16.931 27.414 17.662 28.599 18.51 29.971 16.349 31.228 15.504 29.86 10.348 21.512 5.192 13.163 .035 4.814-.696 3.63-1.427 2.446-2.159 1.262-3.006-.111-.845-1.368 0 0"/>
+      <path transform="matrix(1,0,0,-1,1199.8858,667.2313)" d="M0 0C4.806 7.781 9.612 15.563 14.418 23.345 15.112 24.469 15.806 25.592 16.5 26.716 17.348 28.089 15.186 29.346 14.341 27.978 9.535 20.196 4.729 12.415-.076 4.633-.771 3.51-1.465 2.386-2.159 1.262-3.006-.111-.845-1.368 0 0"/>
+      <path transform="matrix(1,0,0,-1,1214.658,669.5054)" d="M0 0C4.451 7.206 8.901 14.412 13.351 21.618 13.983 22.641 14.614 23.663 15.246 24.686 16.094 26.058 13.932 27.315 13.087 25.947 8.637 18.741 4.186 11.535-.264 4.329-.896 3.307-1.527 2.284-2.159 1.262-3.006-.111-.845-1.368 0 0"/>
+      <path transform="matrix(1,0,0,-1,1391.8447,609.551)" d="M0 0C4.97 .379 9.941 .758 14.911 1.138 15.627 1.192 16.343 1.247 17.058 1.301 18.652 1.423 18.665 3.924 17.058 3.801 12.088 3.422 7.117 3.043 2.146 2.664 1.431 2.609 .715 2.555 0 2.5-1.594 2.378-1.607-.123 0 0"/>
+      <path transform="matrix(1,0,0,-1,1391.9431,619.09548)" d="M0 0C4.97 .379 9.941 .758 14.911 1.138 15.627 1.192 16.343 1.247 17.058 1.301 18.652 1.423 18.665 3.924 17.058 3.801 12.088 3.422 7.117 3.043 2.146 2.664 1.431 2.609 .715 2.555 0 2.5-1.594 2.378-1.607-.123 0 0"/>
+      <path transform="matrix(1,0,0,-1,1119.2516,615.7837)" d="M0 0C8.969-2.385 17.938-4.77 26.908-7.156 28.175-7.493 29.442-7.83 30.709-8.167 32.266-8.581 32.93-6.17 31.374-5.756 22.405-3.371 13.436-.986 4.466 1.4 3.199 1.737 1.932 2.074 .665 2.411-.892 2.825-1.556 .414 0 0"/>
+      <path transform="matrix(1,0,0,-1,1113.2882,625.3627)" d="M0 0C8.969-2.385 17.938-4.77 26.908-7.156 28.175-7.493 29.442-7.83 30.709-8.167 32.266-8.58 32.93-6.17 31.374-5.756 22.405-3.371 13.436-.985 4.466 1.4 3.199 1.737 1.932 2.074 .665 2.411-.892 2.825-1.556 .414 0 0"/>
+      <path transform="matrix(1,0,0,-1,1107.0867,634.79226)" d="M0 0C8.969-2.385 17.938-4.77 26.907-7.156 28.175-7.493 29.442-7.83 30.709-8.167 32.266-8.581 32.93-6.17 31.374-5.756 22.405-3.371 13.435-.985 4.466 1.4 3.199 1.737 1.932 2.074 .665 2.411-.892 2.825-1.556 .414 0 0"/>
+      <path transform="matrix(1,0,0,-1,1102.879,644.1786)" d="M0 0C8.969-2.385 17.938-4.77 26.907-7.156 28.175-7.493 29.442-7.83 30.709-8.167 32.266-8.58 32.93-6.17 31.374-5.756 22.405-3.371 13.435-.985 4.466 1.4 3.199 1.737 1.932 2.074 .665 2.411-.892 2.825-1.556 .414 0 0"/>
+      <path transform="matrix(1,0,0,-1,1097.955,652.671)" d="M0 0C8.969-2.385 17.938-4.77 26.908-7.156 28.175-7.493 29.442-7.83 30.709-8.167 32.266-8.58 32.93-6.17 31.374-5.756 22.405-3.371 13.436-.985 4.466 1.4 3.199 1.737 1.932 2.074 .665 2.411-.892 2.825-1.556 .414 0 0"/>
+      </g>
+  </defs></svg>
+
+
+  <canvas id="overlay"></canvas>
+
+  <div id="hud">
+    <div id="countBox" data-guide="counter">0</div>
+    <div id="rightHud">
+      <div id="status" data-guide="status">Start camera</div>
+      <div id="insetWrap" data-guide="inset">
+        <canvas id="inset" width="96" height="96"></canvas>
+        <div id="insetTag">PATCH</div>
+      </div>
+    </div>
+  </div>
+
+  <div id="meterWrap" data-guide="meter">
+    <div id="meterTrack"><div id="meterFill"></div><div id="meterMark"></div></div>
+    <div id="meterText">diff -- / thr -- · -- fps</div>
+  </div>
+
+  <div id="countdown"><div id="cdNum">10</div><div id="cdHint">get set — don't touch the dot</div></div>
+  <div id="toast"></div>
+</div>
+
+<div id="controls">
+  <div id="deckTop">
+
+    <div id="birds" aria-hidden="true">
+      <svg class="chim l" viewBox="1083.7 532.1 683.4 230.0" preserveAspectRatio="xMidYMid meet"><use href="#hacShape"/></svg>
+      <svg class="chim r" viewBox="1083.7 532.1 683.4 230.0" preserveAspectRatio="xMidYMid meet"><use href="#hacShape"/></svg>
+    </div>
+    <button id="btnFold" data-guide="fold" aria-label="Show or hide the settings">▾</button>
+  </div>
+
+  <div class="row">
+    <button id="btnArm" data-guide="arm">START CAMERA</button>
+    <button id="btnMinus" data-guide="minus">−1</button>
+    <button id="btnReset" data-guide="reset">RESET</button>
+    <button id="btnVoice" data-guide="voice">🔇</button>
+    <button id="btnFlip" data-guide="flip" style="display:none">⇄</button>
+    <button id="btnTorch" data-guide="torch" style="display:none">☀</button>
+  </div>
+
+  <div id="moreRows">
+
+  <div class="row" data-guide="timer">
+    <span class="rowlabel">ARM IN</span>
+    <div class="seg" id="segTimer">
+      <button data-sec="3">3s</button>
+      <button data-sec="5">5s</button>
+      <button data-sec="10" class="on">10s</button>
+      <button data-sec="20">20s</button>
+    </div>
+  </div>
+
+  <div class="row" data-guide="track">
+    <span class="rowlabel">TRACK</span>
+    <div class="seg" id="segTrack">
+      <button data-track="diff" class="on">SCENE DIFF</button>
+      <button data-track="presence">OBJECT PRESENCE</button>
+    </div>
+  </div>
+
+  <div class="row" data-guide="trip">
+    <span class="rowlabel">COUNT</span>
+    <div class="seg" id="segTrip">
+      <button data-trip="one-way" class="on">ONE-WAY</button>
+      <button data-trip="round-trip">ROUND-TRIP</button>
+    </div>
+  </div>
+
+  <div class="row" data-guide="skip">
+    <span class="rowlabel">FIRST TRIP</span>
+    <div class="seg" id="segSkip">
+      <button data-skip="count" class="on">COUNT IT</button>
+      <button data-skip="ignore">IGNORE</button>
+    </div>
+  </div>
+
+  <div class="row" data-guide="threshold">
+    <span class="rowlabel">THRESHOLD</span>
+    <input id="thr" type="range" min="12" max="180" value="55">
+    <span id="thrVal">55</span>
+  </div>
+
+  <div class="row" data-guide="zone">
+    <span class="rowlabel">ZONE</span>
+    <input id="pz" type="range" min="0" max="100" step="1" value="26">
+    <span id="pzVal">20</span>
+  </div>
+
+  <div class="row" data-guide="zoom">
+    <span class="rowlabel">ZOOM</span>
+    <input id="zm" type="range" min="50" max="500" step="10" value="100">
+    <span id="zmVal">1.0x</span>
+  </div>
+
+  <div class="row">
+    <button id="btnGuide">GUIDE TO USE APP</button>
+  </div>
+  </div><!-- /moreRows -->
+</div>
+
+<!-- Guide modal. Deliberately OUTSIDE #stage: it must not inherit the
+     data-guide on the camera view, or tapping the card would re-trigger it. -->
+<div id="guideOverlay">
+  <div id="guideCard">
+    <button id="guideClose" aria-label="Close">×</button>
+    <div id="guideTitle"></div>
+    <div id="guideBody"></div>
+    <button id="repoLine" type="button">
+      <span class="rl-top">Open source · MIT licence</span>
+      <span class="rl-url" id="repoUrl"></span>
+    </button>
+  </div>
+</div>
+
+<script>
+'use strict';
+
+/* =========================================================================
+   Tripwire rep counter
+   -------------------------------------------------------------------------
+   One 20x20 source-pixel patch of background is sampled every frame. Camera
+   auto-exposure is handled two ways:
+     1) the baseline is a slow EMA that only learns on frames where the patch
+        already looks empty, so a plate can never poison it;
+     2) everything that could be a lighting change is at most a few RGB units,
+        because a plate at 2 m covers ~1% of the frame area.
+   Counting is EDGE triggered (a transition), never level triggered, so
+   something parked on the dot can never tick the counter repeatedly.
+   ========================================================================= */
+
+const SCRATCH       = 32;    // pixels actually READ per frame, whatever the zone size
+const ZONE_MIN      = 0.005; // zone, as a fraction of the frame's shorter side
+const ZONE_MAX      = 1.0;   // 1.0 = a square spanning the whole frame
+let   zoneFrac      = 0.02;  // persisted as a fraction, so it fits any camera or screen
+const CLEAR_FRAMES  = 5;     // consecutive clear frames required before a count can fire
+const MIN_GAP_MS    = 450;   // hard floor between two counts
+const EMA_ALPHA     = 0.02;  // baseline learning rate, ~1.7 s at 30 fps
+const METER_MAX     = 200;   // full scale of the diff bar
+
+const video    = document.getElementById('video');
+const overlay  = document.getElementById('overlay');
+const ctx      = overlay.getContext('2d');
+const inset    = document.getElementById('inset');
+const ictx     = inset.getContext('2d');
+const insetWrap= document.getElementById('insetWrap');
+const insetTag = document.getElementById('insetTag');
+const countBox = document.getElementById('countBox');
+const statusEl = document.getElementById('status');
+const meterFill= document.getElementById('meterFill');
+const meterMark= document.getElementById('meterMark');
+const meterText= document.getElementById('meterText');
+const countdownEl = document.getElementById('countdown');
+const cdNum    = document.getElementById('cdNum');
+const toastEl  = document.getElementById('toast');
+const btnArm   = document.getElementById('btnArm');
+const btnMinus = document.getElementById('btnMinus');
+const btnReset = document.getElementById('btnReset');
+const btnTorch = document.getElementById('btnTorch');
+const btnVoice = document.getElementById('btnVoice');
+const thrEl    = document.getElementById('thr');
+const thrVal   = document.getElementById('thrVal');
+const pzEl     = document.getElementById('pz');
+const pzVal    = document.getElementById('pzVal');
+const zmEl     = document.getElementById('zm');
+const zmVal    = document.getElementById('zmVal');
+const btnGuide = document.getElementById('btnGuide');
+const btnFold  = document.getElementById('btnFold');
+const stageEl  = document.getElementById('stage');
+const guideOverlay = document.getElementById('guideOverlay');
+const guideClose   = document.getElementById('guideClose');
+const guideTitle   = document.getElementById('guideTitle');
+const guideBody    = document.getElementById('guideBody');
+
+// scratch canvas: the actual measurement instrument
+const scratch = document.createElement('canvas');
+scratch.width = SCRATCH; scratch.height = SCRATCH;
+const sctx = scratch.getContext('2d', { willReadFrequently: true });
+ictx.imageSmoothingEnabled = false;
+
+/* ------------------------------ state ---------------------------------- */
+let stream = null;
+let videoTrack = null;
+let torchOn = false;
+let facing = 'environment';   // 'environment' | 'user'
+let mirror = false;           // derived from the lens: front = mirrored, back = plain
+
+let wantLive = false;         // true once a stream is running and should stay live
+let lastFrameAt = 0;          // timestamp of the last frame the browser presented
+let lastSig = -1;             // fallback liveness signal when rVFC is unavailable
+let ensuring = false;         // a recovery attempt is in flight
+let lastEnsureAt = 0;         // rate limit, so we never hammer getUserMedia
+let cameraLost = false;       // recovery has given up and wants a human tap
+const HAS_RVFC = 'requestVideoFrameCallback' in HTMLVideoElement.prototype;
+
+let spot = null;          // { nx, ny }  normalised 0..1 of the video frame
+let spotAspect = 0;       // videoWidth/videoHeight when the dot was placed
+let base = null;          // [r,g,b] remembered background
+let covered = false;        // the spot's binary state: "the object is here", in BOTH modes
+let prevCovered = false;
+let clearStreak = 0;
+let armed = false;
+let arming = false;
+let armAt = 0;
+let armSeconds = 10;
+
+let count = 0;
+let reps = [];            // performance.now() per counted rep
+let lastCountAt = -1e9;
+
+let threshold = 55;
+let voiceOn = true;       // on by default. The system player turned out to be
+                          // Zalo's in-app browser, never the audio session.
+let tripMode = 'one-way'; // 'one-way' = every pass counts | 'round-trip' = every 2nd
+let awaitingReturn = false; // round-trip only: true once a counted trip is out
+let skipFirst = false;      // ignore the first trip after arming (unracking)
+let firstTripSeen = false;  // whether that first trip has already been consumed
+let folded = false;         // settings panel collapsed
+let trackMode = 'diff';     // 'diff' = arm on empty background | 'presence' = arm on the object
+let resync = false;         // swallow one edge right after the polarity flips
+let zoom = 1;               // display magnification only -- never changes what is measured
+let diffNow = 0;
+let fps = 0, fpsFrames = 0, fpsAt = 0;
+let lastCur = null;
+let calibSamples = [];    // frame-to-frame noise samples collected while arming
+let toastTimer = 0;
+
+/* ----------------------------- palette ---------------------------------- */
+// Canvas 2D cannot resolve CSS custom properties, so the palette has to be
+// read out once and kept as literal colour strings.
+const COL = (() => {
+  const s = getComputedStyle(document.documentElement);
+  const g = (n, fb) => (s.getPropertyValue(n).trim() || fb);
+  return {
+    gold:  g('--gold',  '#E8C45A'),
+    alert: g('--alert', '#B3261E'),
+    amber: g('--amber', '#C8892B')
+  };
+})();
+
+/* --------------------------- geometry ---------------------------------- */
+// object-fit: cover means the video is scaled to FILL the stage and cropped.
+// This is the single most important function in the file: it is the only place
+// that knows how a screen coordinate relates to a video pixel.
+function videoRect() {
+  const vw = video.videoWidth  || 1;
+  const vh = video.videoHeight || 1;
+  const cw = overlay.clientWidth  || 1;
+  const ch = overlay.clientHeight || 1;
+  // zoom multiplies the cover scale, and because the video is centred in the
+  // stage, scaling the element about its centre is identical to scaling the
+  // video about its own centre -- so ox/oy just re-centre and every consumer of
+  // videoRect() (tap placement, crosshair, patch box size) follows for free.
+  const scale = Math.max(cw / vw, ch / vh) * zoom;
+  return { scale, ox: (cw - vw * scale) / 2, oy: (ch - vh * scale) / 2, vw, vh };
+}
+
+function screenToNorm(sx, sy) {
+  const r = videoRect();
+  let nx = (sx - r.ox) / r.scale / r.vw;
+  if (mirror) nx = 1 - nx;      // undo the CSS mirror before it becomes a video pixel
+  return { nx, ny: (sy - r.oy) / r.scale / r.vh };
+}
+
+/* Mirroring is now settled by measurement instead of guesswork. Confirmed on
+   the test phone: iOS Safari does NOT flip the front-camera preview, so the
+   front lens looked identical to the back one. Rather than asking the user to
+   fix that, the preview is flipped here and the tap mapping is flipped to
+   match -- so a tap and the pixels it samples can never disagree.
+   Front lens = selfie-style mirror. Back lens = the plain, unflipped view.   */
+function applyView() {
+  const parts = [];
+  if (mirror) parts.push('scaleX(-1)');
+  if (zoom !== 1) parts.push('scale(' + zoom + ')');
+  video.style.transform = parts.length ? parts.join(' ') : 'none';
+  insetTag.textContent = mirror ? 'MIRRORED' : 'PATCH';
+}
+
+function fitCanvas() {
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const w = overlay.clientWidth, h = overlay.clientHeight;
+  if (!w || !h) return;
+  overlay.width  = Math.round(w * dpr);
+  overlay.height = Math.round(h * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+
+/* ---------------------------- measurement ------------------------------ */
+// Zone size in source pixels, derived from the fraction and the real frame size.
+function patchPx() {
+  const m = Math.min(video.videoWidth || 1080, video.videoHeight || 1920);
+  return Math.max(6, Math.min(m, Math.round(zoneFrac * m)));
+}
+
+// The zone is a square centred on the spot, but it gets CLAMPED inside the
+// frame near the edges. Sampling and drawing both use this, so the box on
+// screen is literally the rect that gets measured -- it cannot drift at size.
+function patchRect(vx, vy) {
+  const P  = patchPx();
+  const vw = video.videoWidth  || 1080;
+  const vh = video.videoHeight || 1920;
+  const sx = Math.max(0, Math.min(Math.round(vx - P / 2), vw - P));
+  const sy = Math.max(0, Math.min(Math.round(vy - P / 2), vh - P));
+  return { sx, sy, P };
+}
+
+// Read the zone at a FIXED 32x32 no matter how big it is. The browser
+// downsamples the source rect on the way in, so a zone spanning the whole frame
+// costs exactly the same per frame as a tiny one -- 1024 pixels, always.
+function samplePatch(vx, vy) {
+  const { sx, sy, P } = patchRect(vx, vy);
+  try {
+    sctx.drawImage(video, sx, sy, P, P, 0, 0, SCRATCH, SCRATCH);
+    const d = sctx.getImageData(0, 0, SCRATCH, SCRATCH).data;
+    let R = 0, G = 0, B = 0;
+    for (let i = 0; i < d.length; i += 4) { R += d[i]; G += d[i + 1]; B += d[i + 2]; }
+    const n = d.length / 4;
+    return [R / n, G / n, B / n];
+  } catch (e) {
+    return null;
+  }
+}
+
+function colorDist(a, b) {
+  const dr = a[0] - b[0], dg = a[1] - b[1], db = a[2] - b[2];
+  return Math.sqrt(dr * dr + dg * dg + db * db);
+}
+
+/* ------------------------------ audio ---------------------------------- */
+/* iOS drops speech from a render loop unless a real finger caused speech at
+   least once, so the first call must come from a tap.
+   BUT that unlock is also the reason the system camera player appeared: the
+   speech engine was starting at the exact moment the permission sheet was up,
+   which makes iOS treat the page as a media app. So the unlock now runs to
+   completion BEFORE the camera is ever opened -- see the ARM button handler. */
+let audioState = 'unknown';       // 'unknown' | 'ok' | 'silent'
+
+function initAudio() {
+  // Gated on voiceOn: with voice off, NOTHING in this file may touch the audio
+  // session, otherwise the "voice off" test does not actually rule it out.
+  if (voiceOn) {
+    try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}
+  }
+  try {
+    if ('speechSynthesis' in window) {
+      window.speechSynthesis.getVoices();
+      window.speechSynthesis.onvoiceschanged = () => window.speechSynthesis.getVoices();
+    }
+  } catch (e) {}
+}
+
+function pickVoice() {
+  try {
+    const vs = window.speechSynthesis.getVoices() || [];
+    return vs.find(v => v.lang && v.lang.toLowerCase().startsWith('en')) || vs[0] || null;
+  } catch (e) { return null; }
+}
+
+function makeUtterance(text) {
+  const u = new SpeechSynthesisUtterance(String(text));
+  u.rate = 1.15; u.pitch = 1.0; u.volume = 1.0; u.lang = 'en-US';
+  const v = pickVoice(); if (v) u.voice = v;
+  u.onstart = () => { audioState = 'ok'; };
+  u.onerror = () => { audioState = 'silent'; };
+  return u;
+}
+
+let voiceUnlocked = false;
+function unlockVoice() {
+  if (!voiceOn) return;
+  if (voiceUnlocked || !('speechSynthesis' in window)) return;
+  voiceUnlocked = true;
+  initAudio();
+  // iOS only releases the speech engine when a real tap causes a speak() call,
+  // so the call must happen -- but it does not have to be audible. Volume 0
+  // keeps the unlock and drops the "ready" everybody heard on START.
+  try {
+    const u = makeUtterance('a');
+    u.volume = 0;
+    window.speechSynthesis.speak(u);
+  } catch (e) {}
+}
+
+function shout(text) {
+  if (!voiceOn || !('speechSynthesis' in window)) return;
+  initAudio();
+  try {
+    const u = makeUtterance(text);
+    const go = () => { try { window.speechSynthesis.speak(u); } catch (e) { audioState = 'silent'; } };
+    // cancel-then-speak in the same tick makes Safari drop the utterance, so
+    // only cancel when something is genuinely still talking, and wait a beat.
+    if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
+      window.speechSynthesis.cancel();
+      setTimeout(go, 70);
+    } else {
+      go();
+    }
+    // if nothing ever started, we know the fault is upstream of the app
+    setTimeout(() => { if (audioState === 'unknown') audioState = 'silent'; }, 1600);
+  } catch (e) { audioState = 'silent'; }
+}
+
+// Wait for the speaker to go quiet. Used as a handshake: speak, let it finish,
+// THEN open the camera, so the two never overlap inside iOS.
+function speechIdle(timeoutMs) {
+  return new Promise(res => {
+    const t0 = performance.now();
+    (function poll() {
+      const ss = window.speechSynthesis;
+      if (!ss || (!ss.speaking && !ss.pending) || performance.now() - t0 > timeoutMs) return res();
+      setTimeout(poll, 60);
+    })();
+  });
+}
+
+/* ------------------------------ camera --------------------------------- */
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+
+// Opens the lens and wires it to the <video>. No UI decisions in here, so it
+// can be called again and again by the recovery path without side effects.
+async function openStream() {
+  const s = await navigator.mediaDevices.getUserMedia({
+    video: {
+      facingMode: { ideal: facing },
+      width:  { ideal: 1920 },
+      height: { ideal: 1080 },
+      frameRate: { ideal: 60, min: 24 }
+    },
+    audio: false
+  });
+  stream = s;
+  videoTrack = s.getVideoTracks()[0];
+  attachTrackHandlers(videoTrack);
+  video.srcObject = s;
+  await video.play();
+
+  wantLive = true;
+  lastFrameAt = performance.now();
+  armFrameWatch();
+
+  if (!video.videoWidth) {
+    await new Promise(res => {
+      let done = false;
+      const fin = () => { if (!done) { done = true; res(); } };
+      video.addEventListener('loadedmetadata', fin, { once: true });
+      setTimeout(fin, 900);      // never hang here waiting for an event that fired early
+    });
+  }
+  fitCanvas();
+  updateZoneLabel();          // the px readout depends on the real frame size
+  stageEl.classList.add('live');   // fades the drum watermark out
+  setupTorch();
+  unlockWakeLock();
+  btnFlip.style.display = 'block';
+  mirror = (facing === 'user');   // selfie lens reads like a mirror, back does not
+  applyView();
+}
+
+async function startCamera() {
+  btnArm.disabled = true;
+  btnArm.textContent = 'STARTING…';
+  statusEl.textContent = 'Starting…';
+  statusEl.className = 'warn';
+  wantLive = true;               // from now on the watchdog owns the camera
+  try {
+    await openStream();
+    cameraLost = false;
+    statusEl.textContent = 'Tap the screen';
+    statusEl.className = 'warn';
+    toast('Tap the spot the plate will pass through.<br>Empty background — no bar, no body.', 4200);
+    btnArm.disabled = false;
+    refreshButtons();
+  } catch (err) {
+    btnArm.disabled = false;
+    const name = (err && err.name) || '';
+    // AbortError is what you get when the system player interrupts playback.
+    // Closing that popup is NOT a permission problem and must never be
+    // reported as one -- that was the false alarm.
+    const fatal = ['NotAllowedError', 'PermissionDeniedError', 'SecurityError',
+                   'NotFoundError', 'DevicesNotFoundError', 'NotReadableError',
+                   'TrackStartError', 'OverconstrainedError'];
+    if (fatal.indexOf(name) === -1) {
+      cameraLost = false;
+      statusEl.textContent = 'Reconnecting…';
+      statusEl.className = 'warn';
+      refreshButtons();
+      lastEnsureAt = 0;
+      setTimeout(() => ensureCamera('startup-interrupted'), 500);
+      return;
+    }
+    cameraLost = true;
+    btnArm.textContent = 'RESTART';
+    btnArm.dataset.s = 'retry';
+    statusEl.textContent = 'No camera';
+    statusEl.className = 'dead';
+    let msg = 'Camera blocked (' + name + ').';
+    if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError') {
+      msg = 'Camera permission denied.<br><br>Tap <b>aA</b> in the address bar → Website Settings → Camera → Allow, then reload.';
+    } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+      msg = 'No camera found on this device.';
+    } else if (name === 'NotReadableError' || name === 'TrackStartError') {
+      msg = 'Camera is busy — close any other app using it, then retry.';
+    }
+    toast(msg, 6500);
+  }
+}
+
+/* --------------------------- camera flip ------------------------------- */
+// Switching lens changes the whole geometry, so the dot is thrown away and you
+// re-aim. Nothing silently keeps pointing at a patch that no longer exists.
+async function flipCamera() {
+  if (!stream) return;
+  facing = (facing === 'environment') ? 'user' : 'environment';
+  mirror = (facing === 'user');   // flip the picture now, before the new stream
+  applyView();
+  saveSettings();
+
+  spot = null; base = null; lastCur = null;
+  armed = false; arming = false; covered = false; prevCovered = false;
+  countdownEl.classList.remove('on');
+  btnTorch.style.display = 'none';
+  btnArm.textContent = 'ARM';
+  statusEl.textContent = (facing === 'user' ? 'Front' : 'Back') + ' camera';
+
+  try { stream.getTracks().forEach(t => t.stop()); } catch (e) {}
+  stream = null;
+  await startCamera();
+  toast('Switched to the ' + (facing === 'user' ? 'FRONT' : 'BACK') + ' camera.<br>Tap the spot again.', 3200);
+}
+
+function setupTorch() {
+  const caps = (videoTrack && videoTrack.getCapabilities) ? videoTrack.getCapabilities() : {};
+  if (caps && caps.torch) {
+    btnTorch.style.display = 'block';
+    btnTorch.onclick = async () => {
+      torchOn = !torchOn;
+      try { await videoTrack.applyConstraints({ advanced: [{ torch: torchOn }] }); }
+      catch (e) { torchOn = false; }
+      btnTorch.style.color = torchOn ? 'var(--gold-hi)' : 'var(--gold-deep)';
+    };
+  }
+}
+
+/* --------------------------- wake + lifecycle -------------------------- */
+let wakeLock = null;
+async function unlockWakeLock() {
+  try {
+    if ('wakeLock' in navigator && !wakeLock) {
+      wakeLock = await navigator.wakeLock.request('screen');
+      wakeLock.addEventListener('release', () => { wakeLock = null; });
+    }
+  } catch (e) { /* auto-lock Never setting covers this */ }
+}
+
+/* -------------------------- liveness watchdog -------------------------- */
+/* iOS tears the camera down when the page is backgrounded (Control Centre, an
+   app switch, a phone call) and the <video> keeps showing the last frame -- a
+   frozen picture with no error and no event to react to. A frozen video still
+   hands back pixels, so "reading worked" proves nothing. So the app checks
+   that frames are actually PRESENTED, and rebuilds the stream if they are not.
+   This is about the capture being killed, not about any player UI.           */
+let frameWatchArmed = false;
+function armFrameWatch() {
+  if (!HAS_RVFC || frameWatchArmed) return;   // one chain per element, not one per recovery
+  frameWatchArmed = true;
+  const tick = () => { lastFrameAt = performance.now(); video.requestVideoFrameCallback(tick); };
+  try { video.requestVideoFrameCallback(tick); } catch (e) {}
+}
+
+function attachTrackHandlers(track) {
+  if (!track || !track.addEventListener) return;
+  // The OS suspends capture (Control Centre, app switch, low battery) and
+  // reports it on the TRACK -- not on the video element. Listening only to the
+  // element is why the previous build went black and stayed black.
+  track.addEventListener('mute', () => { /* capture suspended by iOS */ });
+  track.addEventListener('unmute', () => {
+    lastFrameAt = performance.now();
+    video.play().catch(() => {});
+  });
+  track.addEventListener('ended', () => ensureCamera('track-ended'));
+}
+
+// One single definition of "the camera is not working", used by both the loop
+// and the recovery path, so they can never disagree about what broken means.
+function cameraBroken() {
+  if (!wantLive) return false;
+  if (!stream) return true;
+  if (!videoTrack || videoTrack.readyState === 'ended') return true;
+  if (!video.videoWidth) return true;                       // element lost the picture
+  return (performance.now() - lastFrameAt) > 1800;          // no frame presented
+}
+
+// Cheap repair first (nudge play), then a full rebuild. Rate limited, and it
+// refuses to fight the OS while the page is hidden.
+async function ensureCamera(reason) {
+  if (!wantLive || ensuring) return;
+  if (document.visibilityState !== 'visible') return;
+  const now = performance.now();
+  if (now - lastEnsureAt < 2500) return;
+  lastEnsureAt = now;
+
+  ensuring = true;
+  try {
+    if (stream && videoTrack && videoTrack.readyState === 'live' && video.videoWidth) {
+      try { await video.play(); } catch (e) {}
+      await sleep(350);
+    }
+    if (cameraBroken()) {
+      try { stream && stream.getTracks().forEach(t => t.stop()); } catch (e) {}
+      stream = null;
+      await openStream();
+      await sleep(350);
+    }
+  } catch (e) {
+    /* leave wantLive true so the loop keeps trying */
+  }
+  ensuring = false;
+
+  if (cameraBroken()) {
+    cameraLost = true;
+    statusEl.textContent = 'Camera lost';
+    statusEl.className = 'dead';
+    btnArm.disabled = false;
+    btnArm.textContent = 'RESTART';
+    btnArm.dataset.s = 'retry';
+  } else {
+    cameraLost = false;
+    if (armed) { statusEl.textContent = 'Armed'; statusEl.className = 'live'; }
+    else { statusEl.textContent = 'Tap the screen'; statusEl.className = 'warn'; }
+    btnArm.disabled = false;
+    refreshButtons();
+    if (reason && reason !== 'frames') toast('Camera reconnected.', 1600);
+  }
+}
+
+['pause', 'emptied', 'suspend'].forEach(ev =>
+  video.addEventListener(ev, () => {
+    if (!stream || !wantLive) return;
+    // iOS paused us, not the user: put it back, or rebuild if that is not enough
+    setTimeout(() => {
+      if (video.paused) video.play().catch(() => {});
+      if (cameraBroken()) ensureCamera('paused');
+    }, 200);
+  })
+);
+
+// Control Centre does not reliably fire visibilitychange on iOS, but every
+// route back into the page passes through one of these. Each grants an
+// immediate recovery attempt rather than waiting for the watchdog's timer.
+function onReturn(reason) {
+  unlockWakeLock();
+  lastEnsureAt = 0;                    // allow the next attempt right away
+  if (wantLive) setTimeout(() => ensureCamera(reason), 400);
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') onReturn('visible');
+});
+window.addEventListener('pageshow', () => onReturn('pageshow'));
+window.addEventListener('focus', () => onReturn('focus'));
+
+// Manual escape hatch: tap the status pill at any time to force a rebuild.
+statusEl.addEventListener('click', () => {
+  if (!wantLive) return;
+  lastEnsureAt = 0;
+  toast('Restarting camera…', 1400);
+  ensureCamera('manual');
+});
+
+/* ------------------------------ arming --------------------------------- */
+/* Aiming and running are separate. A tap only PICKS the spot; nothing counts
+   until START is pressed. STOP halts counting without losing the spot or the
+   number. RESET is the only thing that clears the count.                     */
+/* Button appearance lives entirely in CSS, keyed off data-s, so the stylesheet
+   can own gradients and glows without inline styles fighting it. */
+function setArmState(text, state) {
+  btnArm.textContent = text;
+  btnArm.dataset.s = state;
+}
+
+function refreshButtons() {
+  if (btnArm.disabled) return;
+  if (cameraLost)      return setArmState('RESTART', 'retry');
+  if (!stream)         return setArmState('START CAMERA', 'go');
+  if (arming || armed) return setArmState('STOP', 'stop');
+  if (spot)            return setArmState('START', 'go');
+  return setArmState('TAP A SPOT', 'wait');
+}
+
+/* Flat 1.5px stroke icons. The emoji speaker was the last stock asset in the
+   deck and it rendered as a glossy 3D glyph next to everything else. */
+const ICON_SOUND =
+  '<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor"' +
+  ' stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">' +
+  '<path d="M4 9.5h3.4L12 5.6v12.8L7.4 14.5H4z"/>' +
+  '<path d="M15.6 9.1a4.2 4.2 0 0 1 0 5.8"/>' +
+  '<path d="M18.3 6.4a8 8 0 0 1 0 11.2"/></svg>';
+
+const ICON_MUTE =
+  '<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor"' +
+  ' stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">' +
+  '<path d="M4 9.5h3.4L12 5.6v12.8L7.4 14.5H4z"/>' +
+  '<path d="M16.2 9.6l4.6 4.8M20.8 9.6l-4.6 4.8"/></svg>';
+
+function updateVoiceButton() {
+  btnVoice.innerHTML = voiceOn ? ICON_SOUND : ICON_MUTE;
+  btnVoice.style.color = voiceOn ? 'var(--gold)' : 'var(--text-dim2)';
+}
+
+function stopCounting() {
+  arming = false;
+  armed = false;
+  countdownEl.classList.remove('on');
+  prevCovered = covered;
+  statusEl.textContent = 'Stopped';
+  statusEl.className = 'warn';
+  refreshButtons();
+}
+
+function startArming() {
+  if (!spot) return;
+  armed = false;
+  arming = true;
+  prevCovered = covered;      // do not fake an edge on the very first frame
+  clearStreak = 0;
+  calibSamples = [];
+  lastCountAt = -1e9;
+  awaitingReturn = false;     // a fresh countdown starts a clean round-trip cycle
+  firstTripSeen = false;      // and re-exposes the "ignore first trip" slot
+  armAt = performance.now() + armSeconds * 1000;
+  countdownEl.classList.add('on');
+  statusEl.textContent = 'Arming…';
+  statusEl.className = 'warn';
+  refreshButtons();
+}
+
+function finishArming() {
+  arming = false;
+  countdownEl.classList.remove('on');
+
+  // Baseline is captured NOW, at the end of the countdown, when the scene has
+  // actually settled. Anything sampled during setup is a guess.
+  const vx = spot.nx * video.videoWidth;
+  const vy = spot.ny * video.videoHeight;
+  const cur = samplePatch(vx, vy);
+  if (cur) base = cur;
+
+  // Suggest a threshold from the temporal noise seen while arming, so the
+  // slider starts somewhere real instead of at a made-up default.
+  if (calibSamples.length > 8) {
+    calibSamples.sort((a, b) => a - b);
+    const p90 = calibSamples[Math.floor(calibSamples.length * 0.9)];
+    const suggested = Math.round(Math.max(22, Math.min(140, p90 * 4 + 12)));
+    setThreshold(suggested);
+  }
+
+  armed = true;
+  covered = false;
+  prevCovered = false;
+  clearStreak = 0;
+  statusEl.textContent = 'Armed';
+  statusEl.className = 'live';
+  refreshButtons();
+}
+
+/* ---------------------------- counting --------------------------------- */
+function doCount() {
+  const now = performance.now();
+  if (now - lastCountAt < MIN_GAP_MS) return;
+  lastCountAt = now;
+  count++;
+  reps.push(now);
+  countBox.textContent = String(count);
+  countBox.classList.add('bump');
+  countBox.classList.add('spark');          // a spark off bronze, not a generic pop
+  setTimeout(() => {
+    countBox.classList.remove('bump');
+    countBox.classList.remove('spark');
+  }, 470);
+  shout(count);
+}
+
+/* ------------------------------ render --------------------------------- */
+function draw() {
+  const w = overlay.clientWidth, h = overlay.clientHeight;
+  ctx.clearRect(0, 0, w, h);
+  if (!spot) return;
+
+  const r = videoRect();
+  const { sx, sy, P } = patchRect(spot.nx * r.vw, spot.ny * r.vh);
+
+  // The ACTUAL sampled rect, clamping and all, so screen and sensor agree.
+  // On a mirrored preview the rect's left edge lands at (vw - sx - P) on screen,
+  // not at sx -- this is the flip screenToNorm applies in reverse. Forgetting it
+  // here means the box appears on the opposite side from the finger.
+  const fx = mirror ? (r.vw - sx - P) : sx;
+  const x1 = r.ox + fx * r.scale;
+  const y1 = r.oy + sy * r.scale;
+  const side = P * r.scale;
+  const cx = x1 + side / 2;
+  const cy = y1 + side / 2;
+
+  ctx.save();
+  ctx.strokeStyle = covered ? COL.alert : (armed ? COL.gold : COL.amber);
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(x1, y1, side, side);
+
+  // arms outside the box make a small zone findable by eye; a big box needs none
+  if (side < 130) {
+    const gap = side / 2 + 2;
+    const arm = gap + 14;
+    ctx.beginPath();
+    ctx.moveTo(cx - arm, cy); ctx.lineTo(cx - gap, cy);
+    ctx.moveTo(cx + gap, cy); ctx.lineTo(cx + arm, cy);
+    ctx.moveTo(cx, cy - arm); ctx.lineTo(cx, cy - gap);
+    ctx.moveTo(cx, cy + gap); ctx.lineTo(cx, cy + arm);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawInset() {
+  ictx.clearRect(0, 0, inset.width, inset.height);
+  ictx.save();
+  // show it in the same orientation as the preview, so the inset stays the
+  // honest witness for "does the patch match what is under the crosshair?"
+  if (mirror) { ictx.translate(inset.width, 0); ictx.scale(-1, 1); }
+  try { ictx.drawImage(scratch, 0, 0, SCRATCH, SCRATCH, 0, 0, inset.width, inset.height); }
+  catch (e) { /* not ready */ }
+  ictx.restore();
+}
+
+function toast(msg, ms) {
+  toastEl.innerHTML = msg;
+  toastEl.classList.add('on');
+  clearTimeout(toastTimer);
+  if (ms) toastTimer = setTimeout(() => toastEl.classList.remove('on'), ms);
+}
+
+function setThreshold(v) {
+  threshold = Math.max(12, Math.min(180, Math.round(v)));
+  thrEl.value = String(threshold);
+  thrVal.textContent = String(threshold);
+  saveSettings();
+}
+
+/* Display magnification, 0.5x to 5x.
+   Above 1x it magnifies. BELOW 1x it is not a wider lens -- iOS never gives a
+   web page access to the ultrawide -- it shrinks the picture inside the stage,
+   so you see the WHOLE camera frame with dark margins instead of the cover
+   crop. Same multiplication, different meaning, and it works on any phone.
+   Either way it never touches what is MEASURED: the zone is a fixed number of
+   sensor pixels.                                                            */
+function setZoom(v, fromSlider) {
+  zoom = Math.max(0.5, Math.min(5, v));
+  if (!fromSlider) zmEl.value = String(Math.round(zoom * 100));
+  zmVal.textContent = zoom.toFixed(1) + 'x';
+  applyView();
+  saveSettings();
+}
+
+/* Zone size, stored as a FRACTION of the frame's shorter side rather than as
+   pixels. A fraction means the same setting does the same thing on a phone, a
+   tablet, or at any camera resolution. The slider is exponential because the
+   useful range spans 200x -- half a percent of the frame, up to the whole
+   frame with the box touching both screen edges.                             */
+function fracFromSlider(v) {
+  return ZONE_MIN * Math.pow(ZONE_MAX / ZONE_MIN, v / 100);
+}
+function sliderFromFrac(f) {
+  return Math.round(100 * Math.log(f / ZONE_MIN) / Math.log(ZONE_MAX / ZONE_MIN));
+}
+
+function updateZoneLabel() {
+  pzVal.textContent = patchPx() + 'px';
+}
+
+function applyZoneFrac(f, fromSlider) {
+  zoneFrac = Math.max(ZONE_MIN, Math.min(ZONE_MAX, f));
+  if (!fromSlider) pzEl.value = String(sliderFromFrac(zoneFrac));
+  updateZoneLabel();
+
+  // A different-sized zone averages a different set of pixels, so the stored
+  // baseline no longer describes it. Re-read it now, not on the next rep.
+  if (spot && video.videoWidth) {
+    const cur = samplePatch(spot.nx * video.videoWidth, spot.ny * video.videoHeight);
+    if (cur) { base = cur; lastCur = cur; }
+    drawInset();
+  }
+  saveSettings();
+}
+
+/* ----------------------------- settings -------------------------------- */
+// Survives a reload, so a phone left propped on the bench remembers its lens.
+// Bumped to v3 so the throwaway "voice off" test setting does not stick.
+const KEY = 'tripwire.v3';
+
+function saveSettings() {
+  try {
+    localStorage.setItem(KEY, JSON.stringify({
+      facing, threshold, armSeconds, voiceOn, zoneFrac, tripMode, skipFirst, folded, trackMode, zoom
+    }));
+  } catch (e) { /* private mode */ }
+}
+
+function loadSettings() {
+  try {
+    const s = JSON.parse(localStorage.getItem(KEY) || '{}');
+    if (s.facing === 'user' || s.facing === 'environment') facing = s.facing;
+    if (typeof s.threshold === 'number') threshold = s.threshold;
+    if (typeof s.zoneFrac === 'number') zoneFrac = s.zoneFrac;
+    if (s.tripMode === 'one-way' || s.tripMode === 'round-trip') tripMode = s.tripMode;
+    if (typeof s.skipFirst === 'boolean') skipFirst = s.skipFirst;
+    if (typeof s.folded === 'boolean') folded = s.folded;
+    if (s.trackMode === 'diff' || s.trackMode === 'presence') trackMode = s.trackMode;
+    if (typeof s.zoom === 'number') zoom = Math.max(0.5, Math.min(5, s.zoom));
+    // mirror is NOT restored: it is derived from the lens on every camera start
+    if ([3, 5, 10, 20].includes(s.armSeconds)) armSeconds = s.armSeconds;
+    if (typeof s.voiceOn === 'boolean') voiceOn = s.voiceOn;
+  } catch (e) { /* defaults are fine */ }
+}
+
+function syncControls() {
+  [...document.getElementById('segTimer').children].forEach(b =>
+    b.classList.toggle('on', Number(b.dataset.sec) === armSeconds));
+  [...document.getElementById('segTrip').children].forEach(b =>
+    b.classList.toggle('on', b.dataset.trip === tripMode));
+  [...document.getElementById('segSkip').children].forEach(b =>
+    b.classList.toggle('on', (b.dataset.skip === 'ignore') === skipFirst));
+  [...document.getElementById('segTrack').children].forEach(b =>
+    b.classList.toggle('on', b.dataset.track === trackMode));
+  zmEl.value = String(Math.round(zoom * 100));
+  zmVal.textContent = zoom.toFixed(1) + 'x';
+}
+
+/* ------------------------------- loop ---------------------------------- */
+function loop(now) {
+  requestAnimationFrame(loop);
+
+  // fps
+  fpsFrames++;
+  if (!fpsAt) fpsAt = now;
+  if (now - fpsAt >= 500) {
+    fps = Math.round(fpsFrames * 1000 / (now - fpsAt));
+    fpsFrames = 0; fpsAt = now;
+  }
+
+  // The watchdog MUST run before the early return below. When iOS tears the
+  // camera down, videoWidth becomes 0 -- and the old order bailed out exactly
+  // then, so the safety net never fired. That was the permanent black screen.
+  if (wantLive && !ensuring) {
+    if (!HAS_RVFC && video.currentTime !== lastSig) {
+      lastSig = video.currentTime;
+      lastFrameAt = now;
+    }
+    if (cameraBroken()) ensureCamera('frames');
+  }
+
+  if (!stream || !video.videoWidth) { updateMeter(); return; }
+
+  if (!spot) { draw(); updateMeter(); return; }
+
+  // camera rotated / phone moved: the dot no longer means what it meant
+  const aspect = video.videoWidth / video.videoHeight;
+  if (spotAspect && Math.abs(aspect - spotAspect) / spotAspect > 0.05) {
+    spot = null; armed = false; arming = false;
+    countdownEl.classList.remove('on');
+    statusEl.textContent = 'Re-aim';
+    statusEl.className = 'warn';
+    toast('The camera frame changed shape.<br>Tap the spot again.', 4000);
+    return;
+  }
+
+  const vx = spot.nx * video.videoWidth;
+  const vy = spot.ny * video.videoHeight;
+  const cur = samplePatch(vx, vy);
+  if (!cur) return;
+
+  if (lastCur) diffNow = colorDist(cur, lastCur);
+  lastCur = cur;
+
+  if (base) diffNow = colorDist(cur, base);
+
+  /* diffNow > threshold means "this does not look like what I armed on".
+     WHAT that implies depends on the mode:
+       diff     -- the baseline is empty background, so differing = object is here
+       presence -- the baseline IS the object, so differing = object has left,
+                   and NOT differing = object is here
+     Everything downstream -- edges, colours, counting, voice -- works on
+     isPresent, so the two modes differ by exactly one negation.             */
+  const isDiffers = base ? diffNow > threshold : false;
+  const isPresent = (trackMode === 'presence') ? !isDiffers : isDiffers;
+
+  // flipping the polarity inverts `present` for one frame; never let that read
+  // as an edge
+  if (resync) { resync = false; prevCovered = isPresent; clearStreak = 0; }
+
+  // ---- countdown ----
+  if (arming) {
+    const left = Math.max(0, armAt - now);
+    cdNum.textContent = String(Math.ceil(left / 1000));
+    // collect temporal noise while we wait; only while the dot looks clear
+    if (base && !isDiffers) calibSamples.push(diffNow);
+    if (calibSamples.length > 400) calibSamples.shift();
+    if (left <= 0) finishArming();
+    covered = isPresent;
+    draw(); drawInset(); updateMeter();
+    return;
+  }
+
+  // ---- baseline EMA: learn only from frames that still match the baseline ----
+  if (base && !isDiffers) {
+    base[0] += (cur[0] - base[0]) * EMA_ALPHA;
+    base[1] += (cur[1] - base[1]) * EMA_ALPHA;
+    base[2] += (cur[2] - base[2]) * EMA_ALPHA;
+  }
+
+  // ---- edge detection ----
+  if (armed) {
+    const rising = isPresent && !prevCovered;
+
+    // clearStreak holds the number of clear frames BEFORE this one, so a
+    // one-frame flicker cannot manufacture a rep.
+    if (rising && clearStreak >= CLEAR_FRAMES) {
+      if (skipFirst && !firstTripSeen) {
+        // the unrack: consumed as if it were the outbound half, counted as zero
+        firstTripSeen = true;
+        awaitingReturn = true;
+      } else if (tripMode === 'one-way') {
+        doCount();                 // every pass through the wire is a rep
+      } else if (!awaitingReturn) {
+        doCount();                 // outbound pass -- counts
+        awaitingReturn = true;
+      } else {
+        awaitingReturn = false;    // this was the return -- swallowed, not a rep
+      }
+    }
+
+    if (isPresent) clearStreak = 0; else clearStreak = Math.min(clearStreak + 1, 999);
+  }
+
+  prevCovered = isPresent;
+  covered = isPresent;
+
+  draw();
+  drawInset();
+  updateMeter();
+}
+
+function updateMeter() {
+  const pct = Math.max(0, Math.min(100, (diffNow / METER_MAX) * 100));
+  meterFill.style.width = pct.toFixed(1) + '%';
+  meterFill.classList.toggle('hot', !!spot && covered);
+  const thrPct = Math.max(0, Math.min(100, (threshold / METER_MAX) * 100));
+  meterMark.style.left = thrPct.toFixed(1) + '%';
+  insetWrap.classList.toggle('hot', covered);
+  const voiceTxt = !voiceOn ? 'voice off'
+                 : audioState === 'ok' ? 'voice ok'
+                 : audioState === 'silent' ? 'voice SILENT' : 'voice ?';
+  meterText.textContent =
+    (spot ? 'diff ' + Math.round(diffNow) + ' / thr ' + threshold : 'no spot · tap the screen') +
+    ' · ' + fps + ' fps · ' + voiceTxt + ' · ' + (armed ? 'armed' : 'idle');
+}
+
+/* ------------------------------ settings fold --------------------------- */
+/* Collapsing gives the camera the screen back once the app is dialled in:
+   every row except the START row disappears, and the handle stays.            */
+function setFolded(on) {
+  folded = on;
+  document.getElementById('controls').classList.toggle('collapsed', on);
+  btnFold.textContent = on ? '▴' : '▾';
+  fitCanvas();                  // the stage just changed height
+  requestAnimationFrame(fitCanvas);
+}
+
+/* ------------------------------ guide mode ------------------------------ */
+/* One interception layer, at capture phase on document, so not a single
+   control handler needs to know guide mode exists. Each control carries a
+   data-guide key; the listener finds the nearest one, swallows the event, and
+   shows the note instead. Switching modes only changes a flag.               */
+const GUIDE = {
+  stage: { t: 'The camera view', b: 'Tap anywhere here to drop the tripwire dot. Put it on <b>empty background</b> the plate will pass through — not on the plate itself, and not where your body goes. Then press START.' },
+  counter: { t: 'The count', b: 'Reps counted in this set. Tap the number to hear it spoken — the quickest way to check the voice is working.' },
+  status: { t: 'Status', b: 'What the app is doing right now.<br><br><b>Tap the screen</b> — waiting for a spot.<br><b>Ready</b> — spot picked, waiting for START.<br><b>Arming</b> — countdown running.<br><b>Armed</b> — counting.<br><b>Stopped</b> — paused.<br><br>Tap this pill to force a camera restart if the picture freezes.' },
+  inset: { t: 'The magnified patch', b: 'A close-up of the exact pixels being measured. <b>Green border</b> = the spot looks empty. <b>Red border</b> = something covers it.<br><br>This is the only thing on screen showing the real measurement. If the preview ever looks mirrored the wrong way, tap it: the picture and the aiming flip together.' },
+  meter: { t: 'The difference meter', b: 'The filled bar is how different the spot looks right now. The <b>white tick</b> is your threshold. When the fill crosses the tick, the app decides the spot is covered.' },
+  arm: { t: 'The big button', b: 'One button, several jobs, depending on state.<br><br><b>START CAMERA</b> — opens the lens.<br><b>TAP A SPOT</b> — waiting for you to tap the screen.<br><b>START</b> — runs the countdown, then counts.<br><b>STOP</b> — stops counting, keeps the number and the spot.<br><b>RESTART</b> — only if the camera was lost.' },
+  minus: { t: '−1', b: 'Removes one from the count. For the odd rep that was double-counted, or one that was missed. Nothing else changes — the spot and settings stay as they are.' },
+  reset: { t: 'RESET', b: 'Puts the count back to zero. It does not stop counting, and it does not move the spot. Use it when one set ends and the next should start from 1.' },
+  voice: { t: 'Voice', b: 'Turns the spoken count on or off. Off means silence, and the bottom line reads <b>voice off</b>. On means each counted rep is spoken aloud.<br><br>Heard nothing with it on? Check the <b>side switch</b> and the media volume.' },
+  flip: { t: 'Flip camera', b: 'Switches between the back and front lens.<br><br><b>Back lens</b> — the plain, unflipped view.<br><b>Front lens</b> — mirrored, like every selfie camera.<br><br>It discards the spot, because a different lens sees a different picture, so you pick the spot again. The choice is remembered next time.' },
+  torch: { t: 'Torch', b: 'Turns the camera light on, when the camera has one. It only appears if the phone reports one. Useful when the background is dim and contrast is poor.' },
+  timer: { t: 'Arm in', b: 'How long the countdown runs after START. Time to sit down, set your feet and take your grip before counting begins.<br><br>The empty background is measured at the <b>end</b> of the countdown, when the scene has settled.' },
+  track: { t: 'What the spot is compared against', b: '<b>SCENE DIFF</b> — the spot is remembered as <i>empty background</i>, and a count fires when something appears on it. The classic tripwire: aim at empty air the plate will pass through.<br><br><b>OBJECT PRESENCE</b> — the spot is remembered as <i>the object itself</i>, and a count fires when the object comes back to it. Use this when the thing you want to count rests on the spot between reps, so there is no empty background to aim at.<br><br>The difference is one inversion, nothing else. Whatever you arm on is the baseline, so arm in the state you want the app to call normal.' },
+  trip: { t: 'Counting mode', b: '<b>ONE-WAY</b> — every pass through the wire counts.<br><br><b>ROUND-TRIP</b> — every second pass counts, so the return is ignored.<br><br>One-way suits a bench press, where the plate crosses the wire once per rep. Round-trip suits a curl, where the hand crosses going up and again coming down.<br><br>If a set counts double, switch to round-trip. If it counts every other rep, switch back.' },
+  skip: { t: 'First trip', b: '<b>COUNT IT</b> — the first thing that crosses the wire after arming counts like any other trip.<br><br><b>IGNORE</b> — the first trip is swallowed. For unracking: on a bench or squat, the bar passes the spot on its way out of the rack, and that is not a rep.<br><br>It re-arms on every new countdown, so it ignores one trip per set, not one trip ever.' },
+  zoom: { t: 'Zoom', b: 'Above <b>1.0x</b> it magnifies, so you can see the spot from across the room.<br><br>Below 1.0x it does something else: the picture shrinks inside the frame so you see the <b>whole camera view</b> with dark margins around it, instead of the cropped fill. Handy for finding a spot near the edge of what the camera sees.<br><br>It is not a wider lens — phones do not expose their ultrawide camera to a web page. And it never changes what is measured: use ZONE for that.' },
+  fold: { t: 'The arrow', b: 'Collapses the settings so only the START row stays on screen, giving the camera the rest of the display. Tap it again to bring everything back.<br><br>In guide mode it only explains itself — leave guide mode to use it.' },
+  threshold: { t: 'Threshold', b: 'How different the spot has to look before the app believes something is in it.<br><br><b>Low</b> — sensitive, trips on shadows and camera noise.<br><b>High</b> — needs a big clear change, counts late.<br><br>Put it between your idle reading and your rep peak: the bar at the bottom shows both.' },
+  zone: { t: 'Zone size', b: 'How much of the picture is averaged into each reading — from a speck, all the way up to a square touching both edges of the screen.<br><br><b>Small</b> — reacts fastest, noisier.<br><b>Large</b> — steadier, and needs a bigger change before it trips.<br><br>The box on the camera view is exactly the area measured. It is stored as a share of the frame, so it behaves the same on a phone or a tablet.' }
+};
+
+let guideOn = false;
+let guideOpen = false;
+let lastGuideAt = -1e9;
+
+function openCard(title, body) {
+  guideTitle.innerHTML = title;
+  guideBody.innerHTML = body;
+  guideOverlay.classList.add('on');
+  guideOpen = true;
+}
+
+function closeCard() {
+  guideOverlay.classList.remove('on');
+  guideOpen = false;
+}
+
+function setGuideMode(on) {
+  guideOn = on;
+  btnGuide.textContent = on ? 'GUIDE MODE: ON' : 'GUIDE TO USE APP';
+  btnGuide.classList.toggle('on', on);
+  // sliders go passive, so a tap explains them instead of moving them
+  thrEl.style.pointerEvents = on ? 'none' : '';
+  pzEl.style.pointerEvents  = on ? 'none' : '';
+  if (on) {
+    if (armed || arming) stopCounting();   // inspecting, not lifting
+    if (folded) setFolded(false);          // or the guide button would be hidden
+    openCard('Guide mode',
+      'Press on any control you want to inspect.<br><br>' +
+      'Nothing will actually operate while guide mode is on. ' +
+      'Tap <b>×</b> to close a note, and the button again to leave guide mode.');
+  } else {
+    closeCard();
+  }
+}
+
+function interceptGuide(e) {
+  if (!guideOn) return;
+  const host = e.target && e.target.closest ? e.target.closest('[data-guide]') : null;
+  if (!host) return;
+  // swallow it, whatever it was
+  e.preventDefault();
+  e.stopPropagation();
+  if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+  if (guideOpen) return;                       // a note is already up
+  const now = performance.now();
+  if (now - lastGuideAt < 350) return;         // pointerdown then click: one tap
+  lastGuideAt = now;
+  const g = GUIDE[host.dataset.guide];
+  if (g) openCard(g.t, g.b);
+}
+
+['pointerdown', 'click', 'input', 'change'].forEach(ev =>
+  document.addEventListener(ev, interceptGuide, true)
+);
+
+btnGuide.addEventListener('click', () => setGuideMode(!guideOn));
+guideClose.addEventListener('click', closeCard);
+guideOverlay.addEventListener('click', (e) => { if (e.target === guideOverlay) closeCard(); });
+
+/* --------------------------- repo / licence ---------------------------- */
+/* The whole app is one HTML file anyone can read, which is the honest answer
+   to "why should I hand a stranger my camera?". Change this ONE line when the
+   repo exists -- it is an obvious placeholder on purpose, so forgetting to
+   swap it 404s instead of landing on a stranger's project. */
+const REPO_URL = 'https://github.com/HuansRealDeal/tripwire';
+
+const repoLine = document.getElementById('repoLine');
+const repoUrlEl = document.getElementById('repoUrl');
+repoUrlEl.textContent = REPO_URL.replace(/^https?:\/\//, '');
+
+async function copyRepo() {
+  let ok = false;
+  try {
+    await navigator.clipboard.writeText(REPO_URL);
+    ok = true;
+  } catch (e) {
+    // older Safari / no clipboard permission: select a throwaway textarea
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = REPO_URL;
+      ta.setAttribute('readonly', '');
+      ta.style.cssText = 'position:fixed;top:-1000px;opacity:0';
+      document.body.appendChild(ta);
+      ta.select();
+      ta.setSelectionRange(0, REPO_URL.length);
+      ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+    } catch (e2) { ok = false; }
+  }
+  repoLine.classList.add('copied');
+  repoUrlEl.textContent = ok ? 'copied to clipboard' : REPO_URL;
+  clearTimeout(copyRepo._t);
+  copyRepo._t = setTimeout(() => {
+    repoLine.classList.remove('copied');
+    repoUrlEl.textContent = REPO_URL.replace(/^https?:\/\//, '');
+  }, 1800);
+}
+
+repoLine.addEventListener('click', copyRepo);
+
+/* ------------------------------- input --------------------------------- */
+overlay.addEventListener('pointerdown', (e) => {
+  if (!stream || !video.videoWidth) return;
+  e.preventDefault();
+  unlockVoice();
+  const rect = overlay.getBoundingClientRect();
+  const n = screenToNorm(e.clientX - rect.left, e.clientY - rect.top);
+  if (n.nx < 0 || n.nx > 1 || n.ny < 0 || n.ny > 1) {
+    toast('That spot is outside the camera image.');
+    return;
+  }
+  spot = n;
+  spotAspect = video.videoWidth / video.videoHeight;
+
+  const cur = samplePatch(spot.nx * video.videoWidth, spot.ny * video.videoHeight);
+  base = cur;
+  lastCur = cur;
+  covered = false; prevCovered = false; clearStreak = 0;
+  drawInset();
+
+  // A tap only PICKS the spot. It never starts counting on its own -- that was
+  // the one thing that made this feel like it was running away from you.
+  armed = false; arming = false;
+  countdownEl.classList.remove('on');
+  statusEl.textContent = 'Ready';
+  statusEl.className = 'warn';
+  refreshButtons();
+  // no toast here on purpose: it used to sit over the spot you had just picked
+}, { passive: false });
+
+btnArm.addEventListener('click', async () => {
+  // recovery has already given up: retry straight away, no speech dance
+  if (cameraLost) {
+    cameraLost = false;
+    lastEnsureAt = 0;
+    ensureCamera('manual');
+    return;
+  }
+  // no camera yet: speak first (that is the unlock), wait for it to finish,
+  // THEN open the camera, so the two never overlap inside iOS
+  if (!stream) {
+    unlockVoice();
+    await speechIdle(1400);
+    await startCamera();
+    return;
+  }
+  // running: STOP, keeping both the spot and the number
+  if (arming || armed) { stopCounting(); return; }
+  // idle with a spot: START the countdown
+  if (spot) { startArming(); return; }
+  toast('Tap the screen first to pick a spot.');
+});
+
+btnFlip.addEventListener('click', flipCamera);
+
+// Voice on/off. This is the experiment switch: with speech fully off, nothing
+// touches the audio session at all, which is the cleanest test of whether
+// speech is what makes iOS promote the camera into its own player.
+btnVoice.addEventListener('click', () => {
+  voiceOn = !voiceOn;
+  saveSettings();
+  updateVoiceButton();
+  if (voiceOn) { unlockVoice(); shout('one'); }
+  else { try { window.speechSynthesis.cancel(); } catch (e) {} }
+  toast(voiceOn ? 'Voice ON' : 'Voice OFF', 1400);
+});
+
+btnMinus.addEventListener('click', () => {
+  if (count > 0) count--;
+  countBox.textContent = String(count);
+});
+
+btnReset.addEventListener('click', () => {
+  count = 0; reps = []; lastCountAt = -1e9;
+  awaitingReturn = false;
+  firstTripSeen = false;
+  countBox.textContent = '0';
+  toast('Count reset.', 1400);
+});
+
+// tap the number to hear it -- verifies the voice without doing a rep
+countBox.addEventListener('click', () => {
+  unlockVoice();
+  shout(count > 0 ? count : 'zero');
+});
+
+// Emergency override. Picture and aiming flip together, so the stored spot
+// stays valid — nothing to re-aim.
+insetWrap.addEventListener('click', () => {
+  mirror = !mirror;
+  applyView();
+  drawInset();
+  toast(mirror ? 'Preview + aiming mirrored together.'
+               : 'Preview + aiming back to normal.', 2200);
+});
+
+document.getElementById('segTimer').addEventListener('click', (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  [...e.currentTarget.children].forEach(x => x.classList.toggle('on', x === b));
+  armSeconds = Number(b.dataset.sec);
+  saveSettings();
+});
+
+document.getElementById('segTrip').addEventListener('click', (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  [...e.currentTarget.children].forEach(x => x.classList.toggle('on', x === b));
+  tripMode = b.dataset.trip;
+  awaitingReturn = false;         // a mode change starts a clean cycle
+  saveSettings();
+  toast(tripMode === 'one-way'
+    ? 'ONE-WAY — every pass counts.'
+    : 'ROUND-TRIP — the return is ignored.', 2200);
+});
+
+document.getElementById('segSkip').addEventListener('click', (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  [...e.currentTarget.children].forEach(x => x.classList.toggle('on', x === b));
+  skipFirst = (b.dataset.skip === 'ignore');
+  firstTripSeen = false;
+  saveSettings();
+  toast(skipFirst
+    ? 'First trip after arming is ignored.'
+    : 'Every trip counts, including the first.', 2200);
+});
+
+btnFold.addEventListener('click', () => { setFolded(!folded); saveSettings(); });
+
+document.getElementById('segTrack').addEventListener('click', (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  [...e.currentTarget.children].forEach(x => x.classList.toggle('on', x === b));
+  trackMode = b.dataset.track;
+  resync = true;               // the polarity just inverted; swallow that edge
+  awaitingReturn = false;
+  saveSettings();
+  toast(trackMode === 'diff'
+    ? 'SCENE DIFF — the spot is compared with empty background.<br>Arm on a spot with nothing on it.'
+    : 'OBJECT PRESENCE — the spot is compared with the object itself.<br>Arm while the object is on the spot.', 3200);
+});
+
+pzEl.addEventListener('input', () => applyZoneFrac(fracFromSlider(Number(pzEl.value)), true));
+zmEl.addEventListener('input', () => setZoom(Number(zmEl.value) / 100, true));
+
+thrEl.addEventListener('input', () => setThreshold(Number(thrEl.value)));
+
+window.addEventListener('resize', fitCanvas);
+window.addEventListener('orientationchange', () => setTimeout(fitCanvas, 300));
+
+/* ------------------------------- boot ---------------------------------- */
+fitCanvas();
+loadSettings();
+setThreshold(threshold);
+applyZoneFrac(zoneFrac);
+syncControls();
+setFolded(folded);
+initAudio();
+applyView();
+updateVoiceButton();
+refreshButtons();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
