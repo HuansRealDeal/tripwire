@@ -1205,13 +1205,15 @@ function draw() {
 
   ctx.save();
   ctx.strokeStyle = covered ? COL.alert : (armed ? COL.gold : COL.amber);
-  ctx.lineWidth = 1.5;
+  ctx.lineWidth = 2;
   ctx.strokeRect(x1, y1, side, side);
 
   // arms outside the box make a small zone findable by eye; a big box needs none
   if (side < 130) {
     const gap = side / 2 + 2;
     const arm = gap + 14;
+    ctx.lineWidth = 3;          // thicker than the box outline: the arms are what
+                                // you actually aim with, so they must read at a glance
     ctx.beginPath();
     ctx.moveTo(cx - arm, cy); ctx.lineTo(cx - gap, cy);
     ctx.moveTo(cx + gap, cy); ctx.lineTo(cx + arm, cy);
