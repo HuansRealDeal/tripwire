@@ -523,12 +523,14 @@
 /* =========================================================================
    Tripwire rep counter
    -------------------------------------------------------------------------
-   One 20x20 source-pixel patch of background is sampled every frame. Camera
-   auto-exposure is handled two ways:
-     1) the baseline is a slow EMA that only learns on frames where the patch
-        already looks empty, so a plate can never poison it;
-     2) everything that could be a lighting change is at most a few RGB units,
-        because a plate at 2 m covers ~1% of the frame area.
+   One patch of background is sampled every frame and compared with the colour
+   it had when the spot was picked.
+
+   THE BASELINE IS CAPTURED ONCE — at the tap (or when the user changes the
+   zone, which changes what the average covers). It is never re-captured by the
+   app and never drifts, so what the app compares against is exactly what you
+   aimed at. The threshold is likewise only the user's slider value.
+
    Counting is EDGE triggered (a transition), never level triggered, so
    something parked on the dot can never tick the counter repeatedly.
    ========================================================================= */
@@ -539,7 +541,6 @@ const ZONE_MAX      = 1.0;   // 1.0 = a square spanning the whole frame
 let   zoneFrac      = 0.02;  // persisted as a fraction, so it fits any camera or screen
 const CLEAR_FRAMES  = 5;     // consecutive clear frames required before a count can fire
 const MIN_GAP_MS    = 450;   // hard floor between two counts
-const EMA_ALPHA     = 0.02;  // baseline learning rate, ~1.7 s at 30 fps
 const METER_MAX     = 200;   // full scale of the diff bar
 
 const video    = document.getElementById('video');
@@ -626,7 +627,6 @@ let zoom = 1;               // display magnification only -- never changes what 
 let diffNow = 0;
 let fps = 0, fpsFrames = 0, fpsAt = 0;
 let lastCur = null;
-let calibSamples = [];    // frame-to-frame noise samples collected while arming
 let toastTimer = 0;
 
 /* ----------------------------- palette ---------------------------------- */
@@ -858,6 +858,21 @@ async function openStream() {
   btnFlip.style.display = 'block';
   mirror = (facing === 'user');   // selfie lens reads like a mirror, back does not
   applyView();
+  reassertVideoFit();
+}
+
+// iOS Safari has a long-standing quirk: object-fit: cover can stop being
+// applied to a <video> after its stream is re-attached (return from another
+// app). The picture comes back letterboxed at its natural aspect, and the
+// cover-based tap/draw maths then points at the wrong place. Toggling the
+// style forces it to be re-resolved. (WebKit bug reports: object-fit ignored
+// on videos until the property is re-set.)
+function reassertVideoFit() {
+  try {
+    video.style.objectFit = 'fill';
+    void video.offsetHeight;        // flush layout so the toggle actually lands
+    video.style.objectFit = 'cover';
+  } catch (e) {}
 }
 
 async function startCamera() {
@@ -1053,6 +1068,8 @@ async function ensureCamera(reason) {
 // immediate recovery attempt rather than waiting for the watchdog's timer.
 function onReturn(reason) {
   unlockWakeLock();
+  fitCanvas();                         // the stage may have resized while away
+  reassertVideoFit();                  // Safari may have dropped object-fit:cover
   lastEnsureAt = 0;                    // allow the next attempt right away
   if (wantLive) setTimeout(() => ensureCamera(reason), 400);
 }
@@ -1126,7 +1143,6 @@ function startArming() {
   arming = true;
   prevCovered = covered;      // do not fake an edge on the very first frame
   clearStreak = 0;
-  calibSamples = [];
   lastCountAt = -1e9;
   awaitingReturn = false;     // a fresh countdown starts a clean round-trip cycle
   firstTripSeen = false;      // and re-exposes the "ignore first trip" slot
@@ -1141,22 +1157,12 @@ function finishArming() {
   arming = false;
   countdownEl.classList.remove('on');
 
-  // Baseline is captured NOW, at the end of the countdown, when the scene has
-  // actually settled. Anything sampled during setup is a guess.
-  const vx = spot.nx * video.videoWidth;
-  const vy = spot.ny * video.videoHeight;
-  const cur = samplePatch(vx, vy);
-  if (cur) base = cur;
-
-  // Suggest a threshold from the temporal noise seen while arming, so the
-  // slider starts somewhere real instead of at a made-up default.
-  if (calibSamples.length > 8) {
-    calibSamples.sort((a, b) => a - b);
-    const p90 = calibSamples[Math.floor(calibSamples.length * 0.9)];
-    const suggested = Math.round(Math.max(22, Math.min(140, p90 * 4 + 12)));
-    setThreshold(suggested);
-  }
-
+  // The saved colour is NOT touched here. It was captured the moment the spot
+  // was picked (pointerdown), and from then on only the user changes it — a new
+  // tap, or a zone whose average needs re-reading. Re-capturing it at the end of
+  // the countdown meant anything standing in the spot when the timer hit zero
+  // became the new "empty background". The threshold is the user's slider value
+  // for the same reason: no auto-suggestion from calibration noise.
   armed = true;
   covered = false;
   prevCovered = false;
@@ -1404,20 +1410,10 @@ function loop(now) {
   if (arming) {
     const left = Math.max(0, armAt - now);
     cdNum.textContent = String(Math.ceil(left / 1000));
-    // collect temporal noise while we wait; only while the dot looks clear
-    if (base && !isDiffers) calibSamples.push(diffNow);
-    if (calibSamples.length > 400) calibSamples.shift();
     if (left <= 0) finishArming();
     covered = isPresent;
     draw(); drawInset(); updateMeter();
     return;
-  }
-
-  // ---- baseline EMA: learn only from frames that still match the baseline ----
-  if (base && !isDiffers) {
-    base[0] += (cur[0] - base[0]) * EMA_ALPHA;
-    base[1] += (cur[1] - base[1]) * EMA_ALPHA;
-    base[2] += (cur[2] - base[2]) * EMA_ALPHA;
   }
 
   // ---- edge detection ----
@@ -1751,6 +1747,11 @@ thrEl.addEventListener('input', () => setThreshold(Number(thrEl.value)));
 
 window.addEventListener('resize', fitCanvas);
 window.addEventListener('orientationchange', () => setTimeout(fitCanvas, 300));
+// iOS can change the stage's size without firing resize (returning from
+// another app, toolbar collapse). Watch the stage itself so the canvas
+// backing store is never left sized for the old box — a stale bitmap scales
+// every drawn point.
+if (window.ResizeObserver) new ResizeObserver(() => fitCanvas()).observe(document.getElementById('stage'));
 
 /* ------------------------------- boot ---------------------------------- */
 fitCanvas();
